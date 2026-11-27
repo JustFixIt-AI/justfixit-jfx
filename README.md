@@ -1,0 +1,460 @@
+# JFX toolkit (`justfixit-jfx`)
+
+**JFX** is the JSON format JustFixIt uses to describe a computer fix: a short,
+reviewable list of operations taken from a fixed vocabulary, plus how to tell
+whether the fix applies, how to undo it and how to prove it worked. This
+repository holds the TypeScript tools for **writing, validating, previewing
+and signing** JFX packages.
+
+> **Status: source preview.** This repository is a curated snapshot of the
+> JustFixIt source, exported from source commit `62d989c6a1c5`. Repository
+> history is not published. No package is on npm yet. See
+> [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
+
+> **Safety first.** The CLI in this repository executes real commands unless
+> you pass `--dry-run`. Every example below uses `--dry-run`. Keep it that way
+> unless you are on a disposable machine.
+
+## Contents
+
+- [What JustFixIt is](#what-justfixit-is)
+- [What this repository is](#what-this-repository-is)
+- [Who it is for](#who-it-is-for)
+- [Status and known gaps](#status-and-known-gaps)
+- [Quick start](#quick-start)
+- [Requirements per OS](#requirements-per-os)
+- [Repository layout](#repository-layout)
+- [Build and test](#build-and-test)
+- [Configuration (environment variables)](#configuration-environment-variables)
+- [The JFX language](#the-jfx-language)
+- [Writing and submitting a JFX fix](#writing-and-submitting-a-jfx-fix)
+- [Signing and trust model](#signing-and-trust-model)
+- [How it talks to the rest of JustFixIt](#how-it-talks-to-the-rest-of-justfixit)
+- [Contributing](#contributing)
+- [Security reporting](#security-reporting)
+- [Open source](#open-source)
+- [License](#license)
+
+## What JustFixIt is
+
+JustFixIt diagnoses and repairs problems on Windows, macOS and Linux computers
+(with particular depth for Minecraft installs today). It has three public
+source repositories and a hosted service:
+
+| Piece | Repository | What it does |
+| --- | --- | --- |
+| Local agent and desktop app | `justfixit-agent` | Rust engine that scans the machine, picks a fix, verifies its signature, backs up, runs it and can roll it back. Contains the **Rust JFX runtime** (`crates/justfixit-jfx`), which is what actually executes packages for users. |
+| JFX toolkit (this repo) | `justfixit-jfx` | TypeScript parser, validator, dry-run planner, reference interpreter, CLI, signing helpers and optional AI-provider router. |
+| MCP server | `justfixit-mcp` | Lets AI assistants call JustFixIt over the Model Context Protocol. |
+| Hosted Repair API | not open source | The maintainers' hosted service: diagnosis, fix search and delivery, outcome collection. |
+
+## What this repository is
+
+Four TypeScript packages and the fixtures they are tested against:
+
+| Package | npm name | What it gives you |
+| --- | --- | --- |
+| `packages/jfx-lang` | `@justfixit/jfx-lang` | JSON schema, validator, operation registry (50 operations), parser for one-line operations, dry-run planner for Windows/macOS/Linux, reference interpreter and real executor, `cli` and `justfix` command-line tools, Ed25519 signature contract, GBNF grammar for constrained model output. |
+| `packages/signing` | `@justfixit/signing` | Wider signing tooling for cloud/CI use: Sigstore keyless signing (Fulcio + Rekor), Google Cloud KMS platform co-signing, TUF delegations, Merkle trees, vendor-native signature checks, revocation. |
+| `packages/shared-types` | `@justfixit/shared-types` | TypeScript interfaces shared across JustFixIt (`JfxPackage`, `SystemState`, …). |
+| `packages/ai-providers` | `@justfixit/ai-providers` | Optional model router (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, Mistral, OpenRouter, Perplexity, Ollama) plus `createCommunityRouter`, which has inference **off** unless you pass a local Ollama model. Only needed for AI diagnosis. |
+
+## Who it is for
+
+- **Fix authors** who want to write a JFX package and preview it safely.
+- **Tool builders** who need to validate, hash or verify JFX in JavaScript.
+- **Contributors** to the language itself (operations, schema, translators).
+- Reviewers who want to understand exactly what a fix can and cannot do.
+
+## Status and known gaps
+
+- Parsing, validation, hashing, signature verification and dry-run work and
+  are covered by tests (`packages/jfx-lang/tests`, `packages/signing/tests`,
+  `packages/ai-providers/tests`).
+- **The Rust crate in `justfixit-agent` is the runtime users get.** The
+  TypeScript interpreter here is a reference implementation and an authoring
+  aid. `packages/jfx-lang/README.md` still carries an older "archived"
+  banner; **TODO (maintainers):** reconcile that banner with the public
+  authoring guides that use this package.
+- **The `cli` script does not check signatures before real execution.** It
+  validates structure and then, without `--dry-run`, runs the steps. The
+  `justfix` script does refuse unsigned or badly signed packages. Treat `cli`
+  as preview-only.
+- Known issue: the bundled example checker ends with `PARTIAL` because the
+  validator rejects an optional certificate field that the signature contract
+  allows (see [DEVELOP_JFX.md](docs/public/DEVELOP_JFX.md)). **TODO:** fix the
+  validator/contract mismatch and re-run the checker.
+- **TODO:** `packages/jfx-lang/grammar/jfx.gbnf` (used by the agent to
+  constrain model output) describes an older shape (`metadata`, `diagnose`,
+  `steps`, `rollback`, `verify`) than the JSON schema (`diagnostics`,
+  `execution.steps`, `verification`, …). Align them.
+- **TODO:** `packages/jfx-lang/package.json` has `build:rust`, `test:rust` and
+  `lint:rust` scripts that `cd rust`; there is no `rust/` directory in this
+  repository. The Rust code is in `justfixit-agent`.
+- **TODO:** no ESLint configuration is included, so the `lint` scripts do not
+  run as-is.
+- `@justfixit/jfx-lang` and `@justfixit/ai-providers` are `private` in
+  `package.json`; `@justfixit/signing` and `@justfixit/shared-types` are
+  publishable but not on npm yet.
+
+## Quick start
+
+```sh
+git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
+cd justfixit-jfx
+corepack enable                       # pinned pnpm 10.34.5
+pnpm install --frozen-lockfile
+pnpm build                            # shared-types → ai-providers → jfx-lang → signing
+pnpm --filter @justfixit/jfx-lang cli --dry-run ../../docs/public/examples/preview.jfx.json
+```
+
+Expected: a header with `Mode: DRY RUN` and one step, `GET_OS_VERSION`,
+translated into the command for your OS. Nothing is executed.
+
+No keys, accounts or paid services are needed to build, test or preview.
+
+## Requirements per OS
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Node.js | 24 LTS (root `package.json`: ≥ 20) | same | same |
+| pnpm | 10.34.5 via Corepack | same | same |
+| Git | any recent | any recent | Git for Windows |
+| Native toolchain | none | none | none |
+| Disk / RAM | about 1 GB for `node_modules`; 4 GB RAM | same | same |
+| Verified | yes (macOS arm64) | yes (Debian 13 x86_64) | not yet |
+
+Node/Corepack install steps per OS: [docs/public/SETUP.md](docs/public/SETUP.md#1-install-prerequisites).
+You do not need Rust, CMake or protoc for this repository.
+
+## Repository layout
+
+```text
+justfixit-jfx/
+├── README.md, CONTRIBUTING.md
+├── LICENSE, NOTICE, TRADEMARKS.md     Apache-2.0, attribution, brand rules
+├── THIRD_PARTY_NOTICES.md, sbom.cdx.json   dependency licenses, CycloneDX SBOM
+├── EXPORT_MANIFEST.json               source commit, checks, SHA-256 per file
+├── package.json, pnpm-workspace.yaml, pnpm-lock.yaml, tsconfig.base.json
+├── config/
+│   └── trust/
+│       ├── jfx-production-public-key.hex   official JFX public key (64 hex)
+│       └── README.md
+├── docs/
+│   ├── ARCHITECTURE.md                how the toolkit is put together
+│   └── public/                        project-wide guides (shared by all repos)
+│       ├── DEVELOP_JFX.md             step-by-step authoring walkthrough
+│       ├── SETUP.md, INSTALL.md, USER_GUIDE.md, RELEASE_STATUS.md, CONTRIBUTING.md, README.md
+│       └── examples/
+│           ├── preview.jfx.json       minimal read-only package
+│           └── check-jfx-example.mjs  end-to-end checker (validate, hash, plan ×3)
+├── fixtures/                          test data (not an official catalog)
+│   ├── dev-trusted-pubkey.hex         TEST-ONLY public key used by `justfix` by default
+│   ├── packages/                      37 flat example packages (*.json)
+│   ├── structured/                    catalog-shaped tree: <tier>/<namespace>/<id>/<version>.jfx
+│   │   ├── community/                 community-tier examples (io.justfixit.gaming)
+│   │   └── experimental/              experimental-tier examples (generic, Minecraft, Roblox, Skyrim)
+│   ├── signing/                       golden test vectors (valid, tampered, body-tampered)
+│   └── test/                          negative and provenance test packages
+└── packages/
+    ├── jfx-lang/
+    │   ├── grammar/jfx.gbnf           grammar for constrained generation
+    │   ├── src/
+    │   │   ├── schema/jfx-package.schema.json   the package schema
+    │   │   ├── validator.ts           schema + semantic validation
+    │   │   ├── parser.ts              one-line operation parser, ON_FAIL, denied paths
+    │   │   ├── operations/            registry by category (diagnostic, file, service, …)
+    │   │   ├── platform/              windows.ts, macos.ts, linux.ts translators
+    │   │   ├── dry-run.ts             plan without executing
+    │   │   ├── interpreter.ts         step runner: on_fail, rollback, IF/END_IF, $vars
+    │   │   ├── executor.ts            real executor (execFile, executable allowlist, sudo)
+    │   │   ├── signature-contract.ts  content hash + Ed25519 sign/verify
+    │   │   ├── signature.ts           re-exports + content-hash-only check
+    │   │   ├── fixture-catalog.ts     loads fixtures/packages for `justfix`
+    │   │   ├── ai-diagnose.ts         optional AI matching of a problem to a fixture
+    │   │   ├── config/denied-paths.ts sensitive paths no package may touch
+    │   │   ├── cli.ts                 `pnpm … cli` (validate + dry-run or execute)
+    │   │   ├── justfix.ts             `pnpm … justfix "<problem>"` (AI + verify + confirm)
+    │   │   └── index.ts               public API
+    │   └── tests/
+    ├── signing/src/                   sigstore, fulcio, rekor, tuf, platform-cosign, merkle, vendor-formats, revocation
+    ├── shared-types/src/              shared interfaces
+    └── ai-providers/src/              router, registry, cost tracker, token stores, providers/*
+```
+
+## Build and test
+
+Documented commands (from the `package.json` scripts):
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build                                 # tsc in every package, in dependency order
+pnpm test                                  # vitest in every package that has tests
+```
+
+Per package:
+
+```sh
+pnpm --filter @justfixit/jfx-lang exec vitest run --pool=forks
+pnpm --filter @justfixit/signing exec vitest run --pool=forks
+pnpm --filter @justfixit/ai-providers exec vitest run --pool=forks
+```
+
+Preview tools (always `--dry-run`):
+
+```sh
+# Plan one package for your current OS
+pnpm --filter @justfixit/jfx-lang cli --dry-run ../../fixtures/packages/com.generic.apt-fix.broken.json
+
+# Full example check: validate, hash, unsigned-must-not-verify, plan for all 3 OSes, unknown op rejected
+pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
+
+# Describe a problem in words; needs a model (see Configuration). Verifies the signature first.
+pnpm --filter @justfixit/jfx-lang justfix --dry-run "dns is slow"
+```
+
+`pnpm --filter` runs inside the package directory, which is why paths start
+with `../../`.
+
+## Configuration (environment variables)
+
+Nothing is needed to build, test or preview. Optional settings:
+
+| Variable | Used by | Meaning | If unset |
+| --- | --- | --- | --- |
+| `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX` | `justfix` | 64-hex Ed25519 public key that packages must verify against. | Falls back to `fixtures/dev-trusted-pubkey.hex`, a **test-only** key. If neither exists, verification fails closed. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_AI_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `PERPLEXITY_API_KEY` | `ai-providers` `createRouter` (used by `justfix` AI diagnosis) | Your own model account; you pay the provider. | That provider is skipped. |
+| `OLLAMA_BASE_URL` | `ai-providers` | Local Ollama endpoint. | Loopback default in the legacy router; the community router requires an explicit model. |
+| `JUSTFIXIT_AI_DEFAULT_STRATEGY` | `ai-providers` | Default routing strategy. | Built-in default. |
+| `SIGSTORE_FULCIO_URL`, `SIGSTORE_REKOR_URL` | `signing` | Alternative Sigstore instances. | Public Sigstore. |
+| `GCP_PROJECT_ID`, `KMS_LOCATION`, `KMS_KEYRING`, `KMS_KEY`, `KMS_KEY_VERSION` | `signing` platform co-sign | Maintainers' cloud KMS co-signing. Forks use their own project. | Co-signing returns "GCP_PROJECT_ID not configured"; local Ed25519 signing still works. |
+
+Self-hosting: this repository talks to no JustFixIt service. The hosted Repair
+API is optional for the whole project; the agent's self-hosting settings
+(`JUSTFIXIT_API_URL`, `JUSTFIXIT_API_KEY`, `JUSTFIXIT_CATALOG_URL`,
+`JUSTFIXIT_UPDATER_ENDPOINT`, `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`) are documented
+in the `justfixit-agent` README. A catalog you host must contain packages
+signed with the key your agents trust.
+
+The full cross-repository key table, with what happens when each is absent,
+is in [docs/public/README.md](docs/public/README.md#keys-and-credentials-you-may-need-to-create).
+Never commit real values.
+
+## The JFX language
+
+### Why a constrained language
+
+A fix must never be "run this arbitrary script". JFX only knows a fixed list
+of operations, each with a declared risk level and the platforms it supports.
+Anything outside the list cannot be expressed, so a reviewer can read a
+package and know everything it can do.
+
+### Package structure
+
+Required keys (`packages/jfx-lang/src/schema/jfx-package.schema.json`):
+`jfx_version`, `package_id`, `version`, `metadata`, `signatures`,
+`diagnostics`, `prerequisites`, `execution`, `rollback`, `verification`.
+Optional: `provenance`.
+
+```json
+{
+  "jfx_version": "1.0",
+  "package_id": "org.example.os-version-preview",
+  "version": "0.1.0",
+  "metadata": {
+    "name": "OS version preview (authoring example)",
+    "description": "Read-only demonstration; not a certified repair.",
+    "author": "Example author",
+    "platform": ["windows", "macos", "linux"],
+    "category": "other",
+    "risk_level": "low",
+    "estimated_time_minutes": 1,
+    "requires_reboot": false,
+    "tags": ["example"]
+  },
+  "diagnostics": { "detection_rules": [], "applies_when": "ALL" },
+  "prerequisites": [],
+  "execution": {
+    "steps": [
+      { "step": 1, "op": "GET_OS_VERSION → $os_version", "on_fail": "ABORT", "timeout_seconds": 30 }
+    ]
+  },
+  "rollback": { "steps": [] },
+  "verification": { "success_criteria": [] },
+  "signatures": { "content_hash": "sha256:…" }
+}
+```
+
+| Part | Meaning |
+| --- | --- |
+| `diagnostics.detection_rules` + `applies_when` | Checks (for example `CHECK_FILE exists '/usr/bin/apt' == true`) that decide whether the fix applies; `ALL` or `ANY`. |
+| `prerequisites` | Checks that must hold before running (OS version, free disk, connectivity). |
+| `execution.pre_flight` (optional) and `execution.steps` | Numbered steps. Each has `op`, `on_fail` and optionally `timeout_seconds` (interpreter default 300 s). |
+| `rollback.steps` | Steps that undo the change. |
+| `verification.success_criteria` | Checks that prove the fix worked. |
+| `signatures` | `content_hash` and, for official packages, a `platform` or `vendor` Ed25519 signature. |
+| `provenance.generated_by` | `"human"` for community packages. The other enum value marks packages produced by the maintainers' internal pipeline and is metadata only. |
+
+### Operations
+
+`op` is one line: `OPERATION arguments [→ $variable]`. The 50 operations, by
+category (`packages/jfx-lang/src/operations/`):
+
+| Category | Operations |
+| --- | --- |
+| diagnostic (low risk) | `CHECK_SERVICE`, `CHECK_PROCESS`, `CHECK_REGISTRY`*, `CHECK_FILE`, `CHECK_DISK`, `CHECK_NETWORK`, `CHECK_DNS`, `CHECK_PORT`, `CHECK_PERMISSION`, `READ_REGISTRY`*, `READ_FILE_CONTENT`, `LIST_INSTALLED_SOFTWARE`, `GET_OS_VERSION`, `GET_SYSTEM_INFO` |
+| file | `BACKUP_FILE`, `CREATE_DIRECTORY` (low); `COPY_FILE`, `MOVE_FILE`, `RESTORE_FILE`, `MODIFY_CONFIG`, `SET_PERMISSIONS`, `SET_PERMISSION` (medium); `DELETE_FILE` (high, no wildcards) |
+| service (medium) | `RESTART_SERVICE`, `START_SERVICE`, `STOP_SERVICE`, `ENABLE_SERVICE`, `DISABLE_SERVICE` |
+| process | `WAIT_FOR_PROCESS` (low); `KILL_PROCESS`, `STOP_PROCESS` (medium) |
+| network | `FLUSH_DNS` (low); `RESET_NETWORK_ADAPTER`, `SET_DNS_SERVER` (medium) |
+| software | `INSTALL_PACKAGE`, `UPDATE_PACKAGE`, `REPAIR_PACKAGE` (medium); `UNINSTALL_PACKAGE` (high) |
+| cache (low) | `CLEAR_BROWSER_CACHE`, `CLEAR_TEMP_FILES`, `CLEAR_THUMBNAIL_CACHE` |
+| registry (high, Windows only) | `SET_REGISTRY`, `DELETE_REGISTRY` |
+| system | `RUN_SYSTEM_TOOL` (high, allowlisted tools only: `sfc`, `dism`, `chkdsk`, `diskcleanup`, `ipconfig`, `netsh`, `dscacheutil`, `tmutil`, `diskutil`, `sw_vers`, …); `REBOOT` (critical) |
+| flow (low) | `IF` / `END_IF`, `WAIT`, `LOG`, `VERIFY` |
+
+\* Windows only. The Rust runtime in `justfixit-agent` adds Minecraft-specific
+operations (`DETECT_MC_DIR`, `DETECT_MC_VERSION`, `DETECT_LOADER`,
+`DETECT_CORRUPT_WORLD`) in `crates/justfixit-minecraft-core`.
+
+`on_fail` is one of `CONTINUE`, `ROLLBACK`, `LOG_WARNING`, `ABORT`, `RETRY`.
+
+Further safety rules enforced by validator, parser and executor:
+sensitive paths are denied (`src/config/denied-paths.ts`), the real executor
+only launches executables on an allowlist and rejects patterns such as
+`curl … | sh`, and elevated commands are prefixed with `sudo` on macOS/Linux
+(or skipped with `--no-sudo`).
+
+## Writing and submitting a JFX fix
+
+1. **Set up** with [Quick start](#quick-start).
+2. **Copy the example:** `cp docs/public/examples/preview.jfx.json my-fix.jfx.json`.
+3. **Edit** `package_id` (a reverse-DNS name you control, e.g.
+   `org.example.wifi-reset`), `version`, `metadata` (platforms, category,
+   honest `risk_level`), detection rules, prerequisites, steps, rollback and
+   verification. Add `"provenance": { "generated_by": "human" }`.
+4. **Update `content_hash`.** Compute it with the library:
+   ```sh
+   pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm --input-type=module -e \
+     "import {computeContentHash} from './src/signature-contract.ts'; import {readFileSync} from 'node:fs'; console.log(computeContentHash(JSON.parse(readFileSync(process.argv[1],'utf8'))))" \
+     "$PWD/my-fix.jfx.json"
+   ```
+   and paste the value into `signatures.content_hash`. (This one-liner was
+   written from the library API and not run for this README; **TODO:** add a
+   `hash` script to `packages/jfx-lang/package.json`.)
+5. **Validate and preview** (never without `--dry-run`):
+   `pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"`.
+   Fix every validation error and read the translated commands for your OS.
+   For other OSes call `dryRunPackage(pkg, "windows" | "macos" | "linux")`.
+6. **Test for real only on a disposable machine or VM with a backup**, if at
+   all. Contributors are not expected to run real repairs.
+7. **Submit** a pull request with the unsigned package, the problem it fixes, the platforms you previewed,
+   and how rollback restores the previous state. Do not add a `platform` or
+   `vendor` signature, and do not describe it as certified. **TODO
+   (maintainers):** name the directory community submissions should go in;
+   `fixtures/` is test data that the test suites load.
+8. **Maintainers** review, test on real machines, and if accepted sign it with
+   the official key for the catalog.
+
+Full walkthrough with expected output: [docs/public/DEVELOP_JFX.md](docs/public/DEVELOP_JFX.md).
+
+## Signing and trust model
+
+**Signature contract v1** (`packages/jfx-lang/src/signature-contract.ts`; the
+Rust runtime implements the same contract and both are checked against
+`fixtures/signing/golden-vector.json`):
+
+1. `content_hash = "sha256:" + hex(SHA-256(JCS(package without "signatures")))`,
+   where JCS is RFC 8785 canonical JSON.
+2. `signature = Ed25519(private_key, UTF-8 bytes of the content_hash string)`,
+   written as 128 lowercase hex characters. Keys are raw 32-byte values as 64 hex.
+3. Verification: reject any `signature_format` other than `ed25519`, recompute
+   and compare the hash, then verify the `platform` signature (or, if absent,
+   `vendor`) under the **trusted** key. Never trust a key the package names.
+
+**Which key is trusted** is decided by whoever runs the package:
+
+| Where | Trusted key |
+| --- | --- |
+| `justfix` (this repo) | `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, else the test-only `fixtures/dev-trusted-pubkey.hex`. |
+| `cli` (this repo) | none: **no signature check** (preview only). |
+| Local agent (`justfixit-agent`) | Compiled in at build time: `JUSTFIXIT_BUILD_TRUSTED_KEY`, `JUSTFIXIT_BUILD_TRUSTED_KEY_FILE`, else `config/trust/jfx-production-public-key.hex`. Release builds refuse the demo key. |
+
+The official private key is held only by the maintainers and is never in this
+repository. A package that verifies under the test key or your own key is
+**not** an official JustFixIt package. To sign your own packages for your own
+agent build, generate a key pair as shown in
+[docs/public/SETUP.md](docs/public/SETUP.md#5-agent-rust-and-unsigned-desktop-app)
+and use `signContentHash`.
+
+`@justfixit/signing` adds optional layers used by the maintainers' cloud and
+CI tooling (Sigstore transparency log entries, KMS co-signing, TUF vendor
+delegations, revocation). The local agent does not depend on them.
+
+## How it talks to the rest of JustFixIt
+
+- **Fully offline by default.** Parsing, validation, hashing, verification,
+  dry-run, the `cli` tool and the tests make no network calls.
+- **AI diagnosis is optional.** `justfix` loads `@justfixit/ai-providers`
+  only when you use it, and only calls the providers you configured with your
+  own keys (or a local Ollama). It matches your problem against
+  `fixtures/packages`, not against the hosted catalog.
+- **No hosted API calls.** Nothing in this repository calls the JustFixIt
+  Repair API.
+- **Agent:** the agent embeds `packages/jfx-lang/grammar/jfx.gbnf` (shipped
+  in `justfixit-agent` at the same path) to constrain local model output, and
+  shares the schema, operation vocabulary and signature contract.
+- **MCP server:** forwards tool requests to a Repair API and reuses
+  `@justfixit/shared-types`. Its execution handler omits the API's required
+  confirmation token (currently 403), and API approval does not dispatch a
+  repair to an agent. The agent's native Rust MCP handler has the same token
+  incompatibility and also forwards to the API rather than invoking its local
+  executor. End-to-end remote execution is not implemented through either adapter.
+
+Architecture details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the full rules in
+[docs/public/CONTRIBUTING.md](docs/public/CONTRIBUTING.md). Language changes
+(new operations, schema fields) must land in the TypeScript toolkit, all three
+platform translators and the Rust runtime in `justfixit-agent` together.
+
+## Security reporting
+
+Please do **not** open a public issue for a vulnerability (for example a way
+to make a package pass verification, escape the operation vocabulary or reach
+a denied path). Use GitHub's private vulnerability reporting for this
+repository (Security tab → "Report a vulnerability") if it is enabled, or
+email contributors@justfixit.ai with "SECURITY" in the subject.
+
+**TODO (maintainers):** publish a dedicated security contact and a
+`SECURITY.md`, and enable private vulnerability reporting.
+
+## Open source
+
+| Component | Path | License |
+| --- | --- | --- |
+| JFX language toolkit | `packages/jfx-lang` | Apache-2.0 |
+| Signing tooling | `packages/signing` | Apache-2.0 |
+| Shared types | `packages/shared-types` | Apache-2.0 |
+| AI-provider router | `packages/ai-providers` | Apache-2.0 |
+| Trust anchor (public key) | `config/trust` | Apache-2.0 |
+| Test fixtures | `fixtures` | Apache-2.0 (test data) |
+| Guides and examples | `docs` | Apache-2.0 |
+
+## License
+
+- **Code:** Apache License 2.0 — [LICENSE](LICENSE), [NOTICE](NOTICE).
+  Copyright 2026 JustFixIt.AI LLC.
+- **Fix catalog:** the official, signed JFX fix catalog is published
+  separately and is planned to be licensed CC BY-SA 4.0. The packages under
+  `fixtures/` are test data for this code. **TODO (maintainers):** confirm
+  whether fixture packages that also appear in the catalog should carry the
+  catalog license.
+- **Brand:** the JustFixIt name, logo and mascot are reserved; see
+  [TRADEMARKS.md](TRADEMARKS.md).
+- **Third-party dependencies** keep their own licenses:
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [sbom.cdx.json](sbom.cdx.json).
+
+Copyright 2026 JustFixIt.AI LLC.

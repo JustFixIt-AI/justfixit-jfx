@@ -1,0 +1,38 @@
+{
+  "name": "@justfixit/signing",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Sigstore-based package signing and verification for justfixit.AI",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist",
+    "lint": "eslint src/ tests/ --max-warnings 0"
+  },
+  "dependencies": {
+    "@justfixit/shared-types": "workspace:*",
+    "sigstore": "^3.0.0",
+    "tuf-js": "^3.0.0",
+    "@google-cloud/kms": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.7.0",
+    "tsx": "^4.0.0",
+    "vitest": "^2.0.0"
+  },
+  "keywords": [
+    "sigstore",
+    "signing",
+    "verification",
+    "rekor",
+    "fulcio",
+    "tuf"
+  ],
+  "license": "Apache-2.0"
+}
