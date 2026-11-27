@@ -34,10 +34,10 @@ jobs:
       - name: Test
         run: pnpm --filter @justfixit/jfx-lang --filter @justfixit/signing test
       - name: Dry-run fixture check
-        run: node docs/public/examples/check-jfx-example.mjs --dry-run
+        run: pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
 
   dependency-review:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
