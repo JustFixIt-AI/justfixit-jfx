@@ -2,7 +2,7 @@
 
 How the TypeScript JFX toolkit is organised, how a package moves from a draft
 to an executed fix, and where the trust decisions are made. Grounded in the
-code at export commit `62d989c6a1c5`; unconfirmed points are marked
+code at export commit `4f9b421391d3`; unconfirmed points are marked
 **TODO**.
 
 ## 1. Big picture

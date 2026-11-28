@@ -7,7 +7,7 @@ repository holds the TypeScript tools for **writing, validating, previewing
 and signing** JFX packages.
 
 > **Status: source preview.** This repository is a curated snapshot of the
-> JustFixIt source, exported from source commit `62d989c6a1c5`. Repository
+> JustFixIt source, exported from source commit `4f9b421391d3`. Repository
 > history is not published. No package is on npm yet. See
 > [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
 
