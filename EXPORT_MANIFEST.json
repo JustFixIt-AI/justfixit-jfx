@@ -3,9 +3,9 @@
  "inventory_stage": "final",
  "target": "jfx",
  "github_repo": "JustFixIt-AI/justfixit-jfx",
- "source_commit": "7566fd562d3969eef6df083022b5a21d291daa51",
+ "source_commit": "3a2a632cccfc2069b88f28c6687580df3d9e329e",
  "exporter": {
-  "commit": "7566fd562d3969eef6df083022b5a21d291daa51",
+  "commit": "3a2a632cccfc2069b88f28c6687580df3d9e329e",
   "dirty": false,
   "inputs_sha256": {
    "allow-refs.json": "253c0cca187e1a035dc930c4701c0a3131ae3d1dead2329777c044e9bdd13774",
@@ -54,12 +54,12 @@
   "CONTRIBUTING.md": "3bf3a7469d50e1a539371e09a387846ef03a5554b2648433394c55c6f8d7fabf",
   "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
   "NOTICE": "25139c8090eeda73ff35108ba55cf10d81c762d199b54c32f708dd9a49836cb5",
-  "README.md": "49e1b9d256b430766398e02f8e512f5e394943db268dbc08968a023ec18be3e6",
+  "README.md": "5793d645b962cbafce248bf111e76ba23fbffa429cd38b03b37abd59e10a7c8e",
   "THIRD_PARTY_NOTICES.md": "607146e50e385082cd2d2120cb0a5200db940fb2ca6d835131dbb61aa0241752",
   "TRADEMARKS.md": "fc5856ce1cba5c06e8a6871a745cafe902f2f692f2074ecdd485af19a2e28522",
   "config/trust/README.md": "78d90f6fe7e2f036e660c24696404f869564e34d9ecf1f9c78a7a6c15c62674f",
   "config/trust/jfx-production-public-key.hex": "30496446d4524dcf13549ab7401d82d4d0704080576dcf2f7de4b3a87c0a0f6c",
-  "docs/ARCHITECTURE.md": "3671f6ed6c8ee1ca5f590cce6786a647def29658e6c45dc0514cb22857c3fe1e",
+  "docs/ARCHITECTURE.md": "df260e046af09c1979b0b3c453d6368d918a8c15491acd17f1e7f9181993c9a7",
   "docs/public/CONTRIBUTING.md": "128e9064760a0b7abf7b5a8e3494a2c83f40f88cdb80b75b649b41d32332f632",
   "docs/public/DEVELOP_JFX.md": "fbefde36839f569de5246d707f2475d708bcfcfef6ac56aad00293d840ac313a",
   "docs/public/INSTALL.md": "5ba22b8cce727fbec517d5bb817a8ce80388253a28b5ba0192099b5f4084f6b5",
@@ -529,7 +529,7 @@
   "packages/signing/vitest.config.ts": "186e22cbd37afb8af2707bc750540ff907d1c48bf628ee01a8faa700ec01c735",
   "pnpm-lock.yaml": "7c7d31809a2f133ab148dcd2d395b866b320591d89c540a25065a28d2e4459a8",
   "pnpm-workspace.yaml": "898b5baee35a06bcc7f42bb5b461419f99b721a18a599a99d2caaa91df349d16",
-  "sbom.cdx.json": "7c6729b96bd5db66dd8cb94e33a8ceda64cd0a12e3758952b618c5caa77a0ed8",
+  "sbom.cdx.json": "4c46ebf1bdc6af544411b426c95b1055577794dd3c3a2cfdb04a884edae8d133",
   "tsconfig.base.json": "0bc9378adc8ee5c9f0974e77ae073b53ae1330e28c7b81901bd845655d95f2a4"
  },
  "checks": {
@@ -539,7 +539,7 @@
   "gitleaks": "pass"
  },
  "finalizer": {
-  "commit": "7566fd562d3969eef6df083022b5a21d291daa51",
+  "commit": "3a2a632cccfc2069b88f28c6687580df3d9e329e",
   "dirty": false,
   "inputs_sha256": {
    "allow-refs.json": "253c0cca187e1a035dc930c4701c0a3131ae3d1dead2329777c044e9bdd13774",
