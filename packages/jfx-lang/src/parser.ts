@@ -13,7 +13,9 @@ import {
   type Platform,
 } from "./operations/index.js";
 import {
+  expandHomePrefix,
   getDeniedPathsConfig,
+  normalizePathForDeniedCheck,
 } from "./config/denied-paths.js";
 
 // Re-export config loader so consumers can customize the policy
@@ -44,13 +46,39 @@ export interface ValidationResult {
 
 // ─── Safety deny-lists (loaded from config module) ───────────────
 
+/**
+ * Returns normalized candidates for deny checks:
+ *   - Expands leading `~` / `$HOME` to the concrete home directory.
+ *   - Unwraps macOS `/private/` aliases (`/private/etc/...` -> `/etc/...`).
+ *   - Maps `/users/<any>/<rest>` and `/home/<any>/<rest>` to `~/<rest>` so
+ *     home-relative entries in `denied_read_paths` (e.g. `~/.aws/credentials`,
+ *     `~/.ssh`) catch concrete paths for ANY local user, not only `os.homedir()`.
+ */
+function deniedPathCandidates(filePath: string): string[] {
+  const expanded = expandHomePrefix(filePath);
+  const normalized = normalizePathForDeniedCheck(expanded);
+  const candidates = new Set<string>([normalized]);
+  const rawNorm = normalizePathForDeniedCheck(filePath);
+  candidates.add(rawNorm);
+
+  if (normalized.startsWith("/private/")) {
+    candidates.add(normalized.slice("/private".length));
+  }
+  const userHomeMatch = /^\/(?:users|home)\/[^/]+(\/.*)?$/.exec(normalized);
+  if (userHomeMatch) {
+    const rest = userHomeMatch[1] ?? "";
+    candidates.add(rest ? `~${rest}` : "~");
+  }
+  return [...candidates];
+}
+
 /** Returns true if the path matches the base deny-list. */
 function isDeniedPath(filePath: string): boolean {
   const config = getDeniedPathsConfig();
-  const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+  const candidates = deniedPathCandidates(filePath);
   return config.denied_paths.some((d) => {
-    const norm = d.replace(/\\/g, "/").toLowerCase();
-    return normalized === norm || normalized.startsWith(norm + "/");
+    const norm = normalizePathForDeniedCheck(expandHomePrefix(d));
+    return candidates.some((c) => c === norm || c.startsWith(norm + "/"));
   });
 }
 
@@ -65,37 +93,47 @@ export function isSensitivePath(filePath: string): boolean {
   }
 
   const config = getDeniedPathsConfig();
-  const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+  const candidates = deniedPathCandidates(filePath);
 
-  // Read-specific denied paths (with wildcard support)
+  // Read-specific denied paths (with wildcard support and home-dir expansion)
   for (const denied of config.denied_read_paths) {
-    const normDenied = denied.replace(/\\/g, "/").toLowerCase();
+    const deniedForms = new Set<string>([
+      normalizePathForDeniedCheck(denied),
+      normalizePathForDeniedCheck(expandHomePrefix(denied)),
+    ]);
 
-    if (normDenied.includes("*")) {
-      // Simple wildcard match: split on *, check prefix + suffix
-      const parts = normDenied.split("*");
-      if (parts.length === 2) {
-        const [prefix, suffix] = parts;
-        if (normalized.startsWith(prefix)) {
-          const remainder = normalized.slice(prefix.length);
-          const slashPos = remainder.indexOf("/");
-          if (slashPos >= 0) {
-            const afterSegment = remainder.slice(slashPos);
-            if (afterSegment === suffix || afterSegment.startsWith(suffix + "/")) {
-              return true;
+    for (const normDenied of deniedForms) {
+      if (normDenied.includes("*")) {
+        // Simple wildcard match: split on *, check prefix + suffix
+        const parts = normDenied.split("*");
+        if (parts.length === 2) {
+          const [prefix, suffix] = parts;
+          for (const normalized of candidates) {
+            if (normalized.startsWith(prefix)) {
+              const remainder = normalized.slice(prefix.length);
+              const slashPos = remainder.indexOf("/");
+              if (slashPos >= 0) {
+                const afterSegment = remainder.slice(slashPos);
+                if (afterSegment === suffix || afterSegment.startsWith(suffix + "/")) {
+                  return true;
+                }
+              } else if (suffix === "" || remainder === suffix.replace(/^\//, "")) {
+                return true;
+              }
             }
-          } else if (suffix === "" || remainder === suffix.replace(/^\//, "")) {
-            return true;
           }
         }
+      } else if (
+        candidates.some((normalized) => normalized === normDenied || normalized.startsWith(normDenied + "/"))
+      ) {
+        return true;
       }
-    } else if (normalized === normDenied || normalized.startsWith(normDenied + "/")) {
-      return true;
     }
   }
 
-  // File extension patterns
-  const filename = filePath.split(/[/\\]/).pop() ?? filePath;
+  // File extension patterns (use normalized path so trailing slashes or `/.` cannot hide filenames)
+  const primary = candidates[0];
+  const filename = primary.split("/").pop() ?? primary;
   const filenameLower = filename.toLowerCase();
 
   for (const ext of config.denied_read_extensions) {
@@ -245,7 +283,7 @@ export function validateOperation(op: JFXOperation): ValidationResult {
 
   // 3. Safety: RUN_SYSTEM_TOOL whitelist
   if (op.type === "RUN_SYSTEM_TOOL") {
-    const toolName = op.args[0]?.toLowerCase();
+    const toolName = op.args[0]?.toLowerCase().replace(/\.exe$/, "");
     if (
       !toolName ||
       !(WHITELISTED_SYSTEM_TOOLS as readonly string[]).includes(toolName)

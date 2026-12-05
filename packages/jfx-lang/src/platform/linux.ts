@@ -1,178 +1,242 @@
 /**
- * Linux platform command translation.
+ * Linux platform command translation (zero-shell, 52/52 JFX operation parity).
+ *
+ * Translates parsed JFX operations into direct Linux argv invocations or
+ * `justfixit-native` subcommands — never invokes `bash`, `sh`, or any shell
+ * interpreter. Matches Rust `justfixit-jfx/src/platform/linux.rs`.
  */
 
 import type { JFXOperation } from "../parser.js";
+import {
+  buildModifyConfigArgs,
+  expandSystemToolArgs,
+  validateAdapterName,
+  validateBrowserName,
+  validateDnsServer,
+  validateHostnameOrIp,
+  validateIdentifier,
+  validatePathArg,
+  validatePort,
+  validateReadonlyPathArg,
+  validateSeconds,
+  validateSystemTool,
+  validateSystemToolArgs,
+  type PlatformCommand,
+} from "./validate.js";
 
-export interface PlatformCommand {
-  executable: string;
-  args: string[];
-  elevated?: boolean;
-}
+export type { PlatformCommand };
 
+/**
+ * Translates a validated JFX operation into a zero-shell Linux `PlatformCommand`.
+ *
+ * @param op - Parsed JFX operation.
+ * @returns Typed argv command descriptor (`executable`, `args`, optional `elevated`).
+ * @throws {Error} If the operation is unsupported on Linux or any argument fails validation.
+ */
 export function translateToLinux(op: JFXOperation): PlatformCommand {
   switch (op.type) {
     // ── Services ──
-    case "RESTART_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["restart", op.args[0]],
-        elevated: true,
-      };
-    case "START_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["start", op.args[0]],
-        elevated: true,
-      };
-    case "STOP_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["stop", op.args[0]],
-        elevated: true,
-      };
-    case "ENABLE_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["enable", op.args[0]],
-        elevated: true,
-      };
-    case "DISABLE_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["disable", op.args[0]],
-        elevated: true,
-      };
+    case "RESTART_SERVICE": {
+      const name = validateIdentifier(op.args[0], "service name");
+      return { executable: "systemctl", args: ["restart", "--", name], elevated: true };
+    }
+    case "START_SERVICE": {
+      const name = validateIdentifier(op.args[0], "service name");
+      return { executable: "systemctl", args: ["start", "--", name], elevated: true };
+    }
+    case "STOP_SERVICE": {
+      const name = validateIdentifier(op.args[0], "service name");
+      return { executable: "systemctl", args: ["stop", "--", name], elevated: true };
+    }
+    case "ENABLE_SERVICE": {
+      const name = validateIdentifier(op.args[0], "service name");
+      return { executable: "systemctl", args: ["enable", "--", name], elevated: true };
+    }
+    case "DISABLE_SERVICE": {
+      const name = validateIdentifier(op.args[0], "service name");
+      return { executable: "systemctl", args: ["disable", "--", name], elevated: true };
+    }
 
     // ── Process ──
-    case "KILL_PROCESS":
-      return { executable: "killall", args: [op.args[0]] };
-    case "WAIT_FOR_PROCESS":
-      return {
-        executable: "bash",
-        args: [
-          "-c",
-          `while ! pgrep -x "${op.args[0]}" > /dev/null; do sleep 1; done`,
-        ],
-      };
+    case "KILL_PROCESS": {
+      const name = validateIdentifier(op.args[0], "process name");
+      return { executable: "killall", args: ["--", name] };
+    }
+    case "STOP_PROCESS": {
+      const name = validateIdentifier(op.args[0], "process name");
+      return { executable: "pkill", args: ["-TERM", "-x", "--", name] };
+    }
+    case "WAIT_FOR_PROCESS": {
+      const name = validateIdentifier(op.args[0], "process name");
+      if (op.args[1] !== undefined) {
+        validateSeconds(op.args[1]);
+      }
+      // Zero-shell probe: runner polls pgrep rather than invoking `bash -c`.
+      return { executable: "pgrep", args: ["-x", "--", name] };
+    }
 
     // ── Files ──
-    case "DELETE_FILE":
-      return { executable: "rm", args: ["-f", op.args[0]] };
-    case "COPY_FILE":
-      return { executable: "cp", args: [op.args[0], op.args[1]] };
-    case "MOVE_FILE":
-      return { executable: "mv", args: [op.args[0], op.args[1]] };
-    case "CREATE_DIRECTORY":
-      return { executable: "mkdir", args: ["-p", op.args[0]] };
+    case "DELETE_FILE": {
+      const path = validatePathArg(op.args[0]);
+      return { executable: "rm", args: ["-f", "--", path] };
+    }
+    case "COPY_FILE": {
+      const src = validatePathArg(op.args[0]);
+      const dest = validatePathArg(op.args[1]);
+      return { executable: "cp", args: ["--", src, dest] };
+    }
+    case "MOVE_FILE": {
+      const src = validatePathArg(op.args[0]);
+      const dest = validatePathArg(op.args[1]);
+      return { executable: "mv", args: ["--", src, dest] };
+    }
+    case "CREATE_DIRECTORY": {
+      const path = validatePathArg(op.args[0]);
+      return { executable: "mkdir", args: ["-p", "--", path] };
+    }
     case "SET_PERMISSIONS":
-      return { executable: "chmod", args: [op.args[1], op.args[0]] };
+    case "SET_PERMISSION": {
+      const path = validatePathArg(op.args[0]);
+      const mode = validateIdentifier(op.args[1], "permission mode");
+      return { executable: "chmod", args: [mode, "--", path] };
+    }
+    case "BACKUP_FILE": {
+      const path = validatePathArg(op.args[0]);
+      const dest = op.args[1] ? validatePathArg(op.args[1]) : `${path}.bak`;
+      return { executable: "cp", args: ["--", path, dest] };
+    }
+    case "RESTORE_FILE": {
+      const path = validatePathArg(op.args[0]);
+      const src = op.args[1] ? validatePathArg(op.args[1]) : `${path}.bak`;
+      return { executable: "cp", args: ["--", src, path] };
+    }
+    case "MODIFY_CONFIG":
+      return { executable: "justfixit-native", args: buildModifyConfigArgs(op.args) };
+
+    // ── Registry (Windows-only) ──
+    case "SET_REGISTRY":
+    case "DELETE_REGISTRY":
+      throw new Error(`${op.type} is Windows-only`);
 
     // ── Network ──
     case "FLUSH_DNS":
-      return {
-        executable: "systemd-resolve",
-        args: ["--flush-caches"],
-        elevated: true,
-      };
-    case "RESET_NETWORK_ADAPTER":
-      return {
-        executable: "ip",
-        args: ["link", "set", op.args[0], "down"],
-        elevated: true,
-      };
-    case "SET_DNS_SERVER":
-      return {
-        executable: "bash",
-        args: [
-          "-c",
-          `echo "nameserver ${op.args[1]}" > /etc/resolv.conf`,
-        ],
-        elevated: true,
-      };
+      return { executable: "resolvectl", args: ["flush-caches"], elevated: true };
+    case "RESET_NETWORK_ADAPTER": {
+      const adapter = validateAdapterName(op.args[0]);
+      // Emits the down phase; multi-phase bounce (down -> up) is orchestrated by the native runner.
+      return { executable: "ip", args: ["link", "set", adapter, "down"], elevated: true };
+    }
+    case "SET_DNS_SERVER": {
+      const adapter = validateAdapterName(op.args[0]);
+      const server = validateDnsServer(op.args[1], false);
+      // Zero-shell DNS update via systemd-resolved rather than `bash -c "... > /etc/resolv.conf"`.
+      return { executable: "resolvectl", args: ["dns", adapter, server], elevated: true };
+    }
 
     // ── Software ──
-    case "INSTALL_PACKAGE":
+    case "INSTALL_PACKAGE": {
+      const name = validateIdentifier(op.args[0], "package name");
+      return { executable: "apt-get", args: ["install", "-y", "--", name], elevated: true };
+    }
+    case "UNINSTALL_PACKAGE": {
+      const name = validateIdentifier(op.args[0], "package name");
+      return { executable: "apt-get", args: ["remove", "-y", "--", name], elevated: true };
+    }
+    case "UPDATE_PACKAGE": {
+      const name = validateIdentifier(op.args[0], "package name");
       return {
         executable: "apt-get",
-        args: ["install", "-y", op.args[0]],
+        args: ["install", "--only-upgrade", "-y", "--", name],
         elevated: true,
       };
-    case "UNINSTALL_PACKAGE":
+    }
+    case "REPAIR_PACKAGE": {
+      const name = validateIdentifier(op.args[0], "package name");
       return {
         executable: "apt-get",
-        args: ["remove", "-y", op.args[0]],
+        args: ["install", "--reinstall", "-y", "--", name],
         elevated: true,
       };
-    case "UPDATE_PACKAGE":
-      return {
-        executable: "apt-get",
-        args: ["install", "--only-upgrade", "-y", op.args[0]],
-        elevated: true,
-      };
-    case "REPAIR_PACKAGE":
-      return {
-        executable: "apt-get",
-        args: ["install", "--reinstall", "-y", op.args[0]],
-        elevated: true,
-      };
+    }
 
     // ── Cache ──
-    case "CLEAR_BROWSER_CACHE":
-      return {
-        executable: "rm",
-        args: [
-          "-rf",
-          `~/.cache/${op.args[0]}`,
-        ],
-      };
+    case "CLEAR_BROWSER_CACHE": {
+      const browser = validateBrowserName(op.args[0]);
+      return { executable: "justfixit-native", args: ["clear-browser-cache", browser] };
+    }
     case "CLEAR_TEMP_FILES":
-      return {
-        executable: "rm",
-        args: ["-rf", "/tmp/*"],
-        elevated: true,
-      };
+      return { executable: "justfixit-native", args: ["clear-temp-files"] };
     case "CLEAR_THUMBNAIL_CACHE":
-      return {
-        executable: "rm",
-        args: ["-rf", "~/.cache/thumbnails"],
-      };
+      return { executable: "justfixit-native", args: ["clear-thumbnail-cache"] };
+    case "RESET_WINDOWS_UPDATE_CACHE":
+    case "CLEAR_PRINT_QUEUE":
+      throw new Error(`${op.type} is Windows-only`);
 
     // ── System ──
     case "REBOOT":
-      return {
-        executable: "shutdown",
-        args: ["-r", "now"],
-        elevated: true,
-      };
+      return { executable: "shutdown", args: ["-r", "now"], elevated: true };
     case "RUN_SYSTEM_TOOL": {
-      const [tool, ...toolArgs] = op.args;
-      return { executable: tool, args: toolArgs, elevated: true };
+      const [rawTool, ...rawArgs] = op.args;
+      const canonical = validateSystemTool(rawTool, "linux");
+      const expandedArgs = expandSystemToolArgs(rawArgs);
+      validateSystemToolArgs(canonical, expandedArgs);
+      const elevated = !["uname", "lsblk"].includes(canonical);
+      return { executable: canonical, args: expandedArgs, elevated };
     }
 
     // ── Diagnostics ──
-    case "CHECK_SERVICE":
-      return {
-        executable: "systemctl",
-        args: ["is-active", op.args[1]],
-      };
-    case "CHECK_PROCESS":
-      return { executable: "pgrep", args: ["-x", op.args[1]] };
-    case "CHECK_FILE":
-      return { executable: "test", args: ["-f", op.args[1]] };
-    case "CHECK_DISK":
-      return { executable: "df", args: ["--block-size=G", op.args[1]] };
-    case "CHECK_NETWORK":
-      return { executable: "ping", args: ["-c", "1", op.args[1]] };
-    case "CHECK_DNS":
-      return { executable: "dig", args: ["+short", op.args[1]] };
-    case "CHECK_PORT":
-      return {
-        executable: "ss",
-        args: ["-tlnp", `sport = :${op.args[1]}`],
-      };
-    case "READ_FILE_CONTENT":
-      return { executable: "cat", args: [op.args[0]] };
+    case "CHECK_SERVICE": {
+      const rawName = op.args.length >= 2 ? op.args[1] : op.args[0];
+      const name = validateIdentifier(rawName, "service name");
+      return { executable: "systemctl", args: ["is-active", "--", name] };
+    }
+    case "CHECK_PROCESS": {
+      const rawName = op.args.length >= 2 ? op.args[1] : op.args[0];
+      const name = validateIdentifier(rawName, "process name");
+      return { executable: "pgrep", args: ["-x", "--", name] };
+    }
+    case "CHECK_FILE": {
+      const rawPath = op.args.length >= 2 ? op.args[1] : op.args[0];
+      const path = validateReadonlyPathArg(rawPath);
+      return { executable: "test", args: ["-e", path] };
+    }
+    case "CHECK_DISK": {
+      const rawPath =
+        op.args.length >= 2 && ["free", "used", "total", "usage"].includes(op.args[0].toLowerCase())
+          ? op.args[1]
+          : op.args[0] ?? "/";
+      const path = validateReadonlyPathArg(rawPath);
+      return { executable: "df", args: ["--block-size=G", path] };
+    }
+    case "CHECK_NETWORK": {
+      const rawTarget =
+        op.args.length >= 2 && ["connectivity", "ping", "reachability"].includes(op.args[0].toLowerCase())
+          ? op.args[1]
+          : op.args[0] ?? "8.8.8.8";
+      const host = validateHostnameOrIp(rawTarget, "network target");
+      return { executable: "ping", args: ["-c", "1", host] };
+    }
+    case "CHECK_DNS": {
+      const rawDomain =
+        op.args.length >= 2 && ["resolve", "lookup"].includes(op.args[0].toLowerCase())
+          ? op.args[1]
+          : op.args[0] ?? "example.com";
+      const domain = validateHostnameOrIp(rawDomain, "DNS domain");
+      return { executable: "dig", args: ["+short", domain] };
+    }
+    case "CHECK_PORT": {
+      const rawPort = op.args.length >= 2 ? op.args[1] : op.args[0];
+      const port = validatePort(rawPort);
+      return { executable: "ss", args: ["-tln", `sport = :${port}`] };
+    }
+    case "CHECK_PERMISSION": {
+      const path = validateReadonlyPathArg(op.args[0]);
+      return { executable: "justfixit-native", args: ["check-permission", path] };
+    }
+    case "READ_FILE_CONTENT": {
+      const path = validatePathArg(op.args[0]);
+      return { executable: "cat", args: ["--", path] };
+    }
     case "LIST_INSTALLED_SOFTWARE":
       return { executable: "dpkg", args: ["-l"] };
     case "GET_OS_VERSION":
@@ -181,13 +245,15 @@ export function translateToLinux(op: JFXOperation): PlatformCommand {
       return { executable: "uname", args: ["-a"] };
     case "CHECK_REGISTRY":
     case "READ_REGISTRY":
-      return { executable: "echo", args: ["Registry operations are Windows-only"] };
+      throw new Error(`${op.type} is Windows-only`);
 
     // ── Flow ──
-    case "WAIT":
-      return { executable: "sleep", args: [op.args[0]] };
+    case "WAIT": {
+      const secs = validateSeconds(op.args[0]);
+      return { executable: "sleep", args: [secs] };
+    }
     case "LOG":
-      return { executable: "echo", args: op.args };
+      return { executable: "justfixit-native", args: ["log", ...op.args] };
     case "VERIFY":
     case "IF":
     case "END_IF":

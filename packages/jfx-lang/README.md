@@ -1,10 +1,11 @@
 # JFX --- Domain-Specific Fix Language
 
-> **ARCHIVED (2026-03-29):** This TypeScript package is superseded by the Rust
-> `justfixit-jfx` crate (9,820 lines) in `packages/local-agent/crates/justfixit-jfx/`.
-> The Rust crate implements all JFX parsing, validation, interpretation, platform
-> translation, dry-run, and security features. No other package imports
-> `@justfixit/jfx-lang` at runtime. This package is retained for reference only.
+> **Runtime Role:** `@justfixit/jfx-lang` provides TypeScript schema validation,
+> operation parsing, canonical JCS utilities, and the embedded GBNF grammar used
+> by backend services and CI/tooling. The local desktop agent executes
+> packages via the Rust `justfixit-jfx` crate in
+> `packages/local-agent/crates/justfixit-jfx/`; both implementations enforce the
+> exact same 52-operation constrained vocabulary.
 
 **Priority:** P1
 **Layer:** Core language used across all layers of the justfixit.AI platform
@@ -136,7 +137,9 @@ Parameters: `package_name` (required), `version` (optional), `source` (optional,
 |----------------------------|------------------------------------|-----------------------|------|
 | `CLEAR_BROWSER_CACHE`      | Clear cache for a specific browser | (cannot undo)         | Low  |
 | `CLEAR_TEMP_FILES`         | Clear system temp directories      | (cannot undo)         | Low  |
-| `CLEAR_THUMBNAIL_CACHE`    | Clear thumbnail/icon cache         | (cannot undo, rebuilds) | Low |
+| `CLEAR_THUMBNAIL_CACHE`      | Clear thumbnail/icon cache                                           | (cannot undo, rebuilds) | Low    |
+| `RESET_WINDOWS_UPDATE_CACHE` | Clear Windows Update Download and catroot2 caches (Windows native)   | (cannot undo, rebuilds) | Medium |
+| `CLEAR_PRINT_QUEUE`          | Delete pending `.SPL`/`.SHD` print spool files (Windows native)      | (cannot undo)           | Medium |
 
 Parameters: `browser` (for CLEAR_BROWSER_CACHE, e.g., chrome, firefox, edge), `older_than_days` (optional).
 
@@ -153,7 +156,10 @@ Parameters: `browser` (for CLEAR_BROWSER_CACHE, e.g., chrome, firefox, edge), `o
 |----------|----------|------------------------------------------|
 | `sfc`    | Windows  | System File Checker                      |
 | `dism`   | Windows  | Deployment Image Servicing and Management|
-| `chkdsk` | Windows  | Check Disk                               |
+| `chkdsk`           | Windows  | Check Disk (online `/scan` and safe flags)             |
+| `chkntfs`          | Windows  | Boot-time NTFS volume check scheduling                 |
+| `mpcmdrun`         | Windows  | Windows Defender repair (`-RestoreDefaults`/`-SignatureUpdate`/`-Scan`) |
+| `officeclicktorun` | Windows  | Microsoft Office Click-to-Run repair (`scenario=Repair`) |
 | `diskutil`| macOS   | Disk utility (verify only, not erase)    |
 | `fsck`   | Linux    | File system consistency check            |
 | `mdutil` | macOS    | Spotlight index management               |
@@ -599,25 +605,9 @@ A complete JFX package that diagnoses and repairs a broken Microsoft Office inst
 
 ---
 
-## Patent Opportunity
+## Implementation Notes
 
-JFX is potentially patentable as **"Domain-Specific Language for Constrained Autonomous System Repair."**
-
-Key novel claims:
-
-1. **Constrained vocabulary prevents dangerous operations by design** --- the language itself makes harmful actions inexpressible, not merely forbidden by policy.
-2. **Cross-platform translation** --- a single package definition is translated to platform-native operations by the interpreter, with the package author having no direct access to native APIs.
-3. **Built-in rollback semantics** --- every mutating operation has an implicit reverse operation recorded at execution time, enabling full transaction-style rollback.
-4. **Machine-verifiable success criteria** --- packages include formal verification conditions that the interpreter checks automatically, removing human judgment from the "did it work?" question.
-5. **Designed for both human and AI authoring** --- the structured JSON format is simultaneously human-readable and LLM-friendly, enabling an AI to generate provably safe repair packages.
-
-Prior art to review: Ansible playbooks, Puppet manifests, Chef recipes, Saltstack states, Microsoft DSC. JFX is differentiated by its focus on desktop repair (not server configuration), its deliberately constrained vocabulary (no escape to arbitrary commands), and its first-class rollback semantics.
-
----
-
-## Open Question
-
-**JFX interpreter implementation: build from scratch in Rust, or use an embedded language (Lua, Rhai) with JFX as a thin DSL layer?**
+**JFX interpreter implementation: Pure Rust for the interpreter core.**
 
 | Approach                 | Pros                                                   | Cons                                              |
 |--------------------------|--------------------------------------------------------|---------------------------------------------------|

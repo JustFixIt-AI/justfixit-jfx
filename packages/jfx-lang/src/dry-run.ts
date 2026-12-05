@@ -105,6 +105,10 @@ function describeOperation(op: JFXOperation, platform: DryRunPlatform): string {
       return `Would clear temporary files`;
     case "CLEAR_THUMBNAIL_CACHE":
       return `Would clear thumbnail cache`;
+    case "RESET_WINDOWS_UPDATE_CACHE":
+      return `Would reset Windows Update cache (SoftwareDistribution\\Download and catroot2)`;
+    case "CLEAR_PRINT_QUEUE":
+      return `Would clear pending print jobs from Windows Print Spooler queue`;
     case "REBOOT":
       return `Would reboot the system`;
     case "RUN_SYSTEM_TOOL":

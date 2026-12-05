@@ -1,15 +1,6 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { ProviderRegistry } from "../src/registry.js";
-import type {
-  CompletionRequest,
-  CompletionResponse,
-  CostEstimate,
-  LlmCapability,
-  LlmProvider,
-  ModelConfig,
-  ProviderType,
-  StreamChunk,
-} from "../src/types.js";
+import type { LlmProvider, ModelConfig } from "../src/types.js";
 
 // ---------------------------------------------------------------------------
 // Test helpers

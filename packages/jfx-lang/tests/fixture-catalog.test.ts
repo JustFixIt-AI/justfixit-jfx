@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   loadFixtureCatalog,
   loadFixtureCatalogWithReport,
 } from "../src/fixture-catalog.js";
+import { validatePackage } from "../src/validator.js";
 import type { JfxPackage } from "@justfixit/shared-types";
 
 function makeValidPackage(id: string): JfxPackage {
@@ -90,5 +91,48 @@ describe("fixture-catalog failure reporting (VAL-06)", () => {
     expect(failures[0].reason).toBe("directory");
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe("committed OSS developer fixtures schema validation (BUG-004)", () => {
+  it("validates 100% of fixtures/packages/*.json with zero schema, wildcard, or tool-whitelist errors", () => {
+    const fixturesDir = resolve(__dirname, "../../../fixtures/packages");
+    const files = readdirSync(fixturesDir)
+      .filter((f) => f.endsWith(".json"))
+      .sort();
+
+    expect(files.length).toBeGreaterThanOrEqual(35);
+
+    const failures: string[] = [];
+    for (const file of files) {
+      const pkg = JSON.parse(readFileSync(join(fixturesDir, file), "utf-8")) as JfxPackage;
+      const result = validatePackage(pkg);
+      if (!result.valid) {
+        for (const err of result.errors) {
+          failures.push(`${file}: ${err.path}: ${err.message}`);
+        }
+      }
+      const allOps: string[] = [
+        ...(pkg.execution?.pre_flight ?? []).map((s) => s.op ?? ""),
+        ...(pkg.execution?.steps ?? []).map((s) => s.op ?? ""),
+        ...(pkg.execution?.post_flight ?? []).map((s) => s.op ?? ""),
+        ...(pkg.rollback?.steps ?? []).map((s) => s.op ?? ""),
+        ...(pkg.diagnostics?.detection_rules ?? []),
+        ...(pkg.prerequisites ?? []),
+        ...(pkg.verification?.success_criteria ?? []),
+      ];
+      for (const op of allOps) {
+        if (
+          /(?:^|\s)(DELETE_FILE|BACKUP_FILE|RESTORE_FILE|COPY_FILE|MOVE_FILE|CHECK_FILE|SET_PERMISSION|SET_PERMISSIONS)\b/.test(
+            op,
+          ) &&
+          /[*?]/.test(op)
+        ) {
+          failures.push(`${file}: wildcard forbidden in file op "${op}"`);
+        }
+      }
+    }
+
+    expect(failures).toEqual([]);
   });
 });

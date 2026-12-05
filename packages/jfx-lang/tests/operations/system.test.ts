@@ -57,12 +57,24 @@ describe("System operations", () => {
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("dism");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("chkdsk");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("diskcleanup");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("cleanmgr");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("ipconfig");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("netsh");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("wsreset");
     // macOS
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("dscacheutil");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("tmutil");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("diskutil");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("networksetup");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("spctl");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("purge");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("nvram");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("pmset");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("socketfilterfw");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("systemsetup");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("sntp");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("fdesetup");
+    expect(WHITELISTED_SYSTEM_TOOLS).toContain("defaults");
     // Linux
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("systemctl");
     expect(WHITELISTED_SYSTEM_TOOLS).toContain("journalctl");

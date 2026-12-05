@@ -55,7 +55,7 @@ export type {
 } from "./operations/index.js";
 
 // ── Real executor ──
-export { createRealExecutor } from "./executor.js";
+export { createRealExecutor, validateExecutorCommand } from "./executor.js";
 
 // ── Dry-run ──
 export { dryRunPackage } from "./dry-run.js";
@@ -78,6 +78,11 @@ export type {
   FixtureCatalogReport,
 } from "./fixture-catalog.js";
 
-// ── Safety config ──
+// ── Safety config & strict system-tool argv validation (BUG-003 / BUG-014) ──
 export { isSensitivePath, loadDeniedPathsConfig, resetDeniedPathsConfig } from "./parser.js";
 export type { DeniedPathsConfig } from "./parser.js";
+export {
+  validateSystemToolArgs,
+  expandSystemToolArgs,
+} from "./platform/validate.js";
+export type { SystemToolArgPolicyOptions } from "./platform/validate.js";
