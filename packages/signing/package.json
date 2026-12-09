@@ -16,15 +16,15 @@
   },
   "dependencies": {
     "@justfixit/shared-types": "workspace:*",
-    "sigstore": "^3.0.0",
+    "sigstore": "^5.0.1",
     "tuf-js": "^3.0.0",
-    "@google-cloud/kms": "^4.0.0"
+    "@google-cloud/kms": "^6.3.0"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^22.19.15",
     "typescript": "^5.7.0",
-    "tsx": "^4.0.0",
-    "vitest": "^2.0.0"
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "sigstore",

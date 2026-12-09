@@ -1,5 +1,5 @@
 /**
- * Vendor-native signature format verification.
+ * Vendor-native signature format verification (`ADR-019` / `FEAT-016`).
  *
  * Large vendors (Microsoft, Apple, Linux distros) have existing signing
  * infrastructure. Rather than forcing them to adopt Sigstore, we accept
@@ -10,7 +10,18 @@
  *   - Apple notarization (Developer ID + notarization ticket)
  *   - GPG (Linux RPM/DEB package signing)
  *   - Sigstore (native — handled by sigstore.ts)
+ *
+ * All verifiers use algorithm-aware digest selection (`P-384 -> SHA384`,
+ * `P-521 -> SHA512`, `RSA >= 3072 -> SHA384`, `Ed25519 / Ed448 -> null`,
+ * or explicit `hashAlgorithm`) and support strict `requirePqcOr384: true`
+ * enforcement via {@link verifySignatureWithPolicy}.
  */
+
+import { X509Certificate } from "node:crypto";
+import {
+  verifySignatureWithPolicy,
+  type SupportedHashAlgorithm,
+} from "./crypto-policy.js";
 
 export type VendorSignatureFormat =
   | "authenticode"
@@ -23,6 +34,7 @@ export interface VendorNativeVerifyResult {
   format: VendorSignatureFormat;
   signer?: string;
   issuer?: string;
+  digestUsed?: SupportedHashAlgorithm | null;
   timestamp?: number;
   error?: string;
 }
@@ -33,6 +45,14 @@ export interface VendorSignatureInput {
   certificate?: string;
   publicKey?: string;
   artifactDigest: string;
+  /** Optional explicit digest override (`SHA256`, `SHA384`, `SHA512`). Auto-detected from key if omitted. */
+  hashAlgorithm?: SupportedHashAlgorithm;
+  /** When `true`, fail closed on `< 384-bit` ECC (`P-256`, `Ed25519`), `< 3072-bit` RSA, or `SHA256`. */
+  requirePqcOr384?: boolean;
+  /** Optional custom minimum ECC field size (bits). */
+  minEccBits?: number;
+  /** Optional custom minimum RSA modulus size (bits). */
+  minRsaBits?: number;
 }
 
 /**
@@ -62,9 +82,8 @@ export async function verifyVendorNativeSignature(
 /**
  * Verify an Authenticode signature (Windows).
  *
- * In production, this would use a native module or subprocess to call
- * Windows' WinVerifyTrust API or a cross-platform Authenticode parser.
- * For now, we verify the certificate chain and signature using OpenSSL-compatible ops.
+ * Verifies the signature against the supplied certificate or SPKI public key
+ * using algorithm-aware digest selection and key-strength policy.
  */
 async function verifyAuthenticode(
   input: VendorSignatureInput,
@@ -77,33 +96,35 @@ async function verifyAuthenticode(
     };
   }
 
-  try {
-    const { createVerify } = await import("node:crypto");
-    const verifier = createVerify("SHA256");
-    verifier.update(input.artifactDigest);
-    const valid = verifier.verify(input.certificate, input.signature, "base64");
+  const result = verifySignatureWithPolicy(
+    input.artifactDigest,
+    input.signature,
+    input.certificate,
+    {
+      hashAlgorithm: input.hashAlgorithm,
+      requirePqcOr384: input.requirePqcOr384,
+      minEccBits: input.minEccBits,
+      minRsaBits: input.minRsaBits,
+    },
+  );
 
-    return {
-      valid,
-      format: "authenticode",
-      signer: valid ? extractCertSubject(input.certificate) : undefined,
-      timestamp: valid ? Math.floor(Date.now() / 1000) : undefined,
-      error: valid ? undefined : "Authenticode signature verification failed",
-    };
-  } catch (error) {
-    return {
-      valid: false,
-      format: "authenticode",
-      error: error instanceof Error ? error.message : "Authenticode verification error",
-    };
-  }
+  return {
+    valid: result.valid,
+    format: "authenticode",
+    signer: result.valid ? extractCertSubject(input.certificate) : undefined,
+    digestUsed: result.digestUsed,
+    timestamp: result.valid ? Math.floor(Date.now() / 1000) : undefined,
+    error: result.valid
+      ? undefined
+      : (result.error ?? "Authenticode signature verification failed"),
+  };
 }
 
 /**
- * Verify an Apple notarization ticket.
+ * Verify an Apple notarization signature.
  *
- * In production, this queries Apple's notarization service to verify
- * the Developer ID signature and notarization ticket.
+ * Verifies the Developer ID signature against the supplied certificate or SPKI
+ * public key using algorithm-aware digest selection and key-strength policy.
  */
 async function verifyAppleNotarization(
   input: VendorSignatureInput,
@@ -116,33 +137,36 @@ async function verifyAppleNotarization(
     };
   }
 
-  try {
-    const { createVerify } = await import("node:crypto");
-    const verifier = createVerify("SHA256");
-    verifier.update(input.artifactDigest);
-    const valid = verifier.verify(input.certificate, input.signature, "base64");
+  const result = verifySignatureWithPolicy(
+    input.artifactDigest,
+    input.signature,
+    input.certificate,
+    {
+      hashAlgorithm: input.hashAlgorithm,
+      requirePqcOr384: input.requirePqcOr384,
+      minEccBits: input.minEccBits,
+      minRsaBits: input.minRsaBits,
+    },
+  );
 
-    return {
-      valid,
-      format: "apple-notarization",
-      signer: valid ? extractCertSubject(input.certificate) : undefined,
-      timestamp: valid ? Math.floor(Date.now() / 1000) : undefined,
-      error: valid ? undefined : "Apple notarization verification failed",
-    };
-  } catch (error) {
-    return {
-      valid: false,
-      format: "apple-notarization",
-      error: error instanceof Error ? error.message : "Apple verification error",
-    };
-  }
+  return {
+    valid: result.valid,
+    format: "apple-notarization",
+    signer: result.valid ? extractCertSubject(input.certificate) : undefined,
+    digestUsed: result.digestUsed,
+    timestamp: result.valid ? Math.floor(Date.now() / 1000) : undefined,
+    error: result.valid
+      ? undefined
+      : (result.error ?? "Apple notarization verification failed"),
+  };
 }
 
 /**
- * Verify a GPG signature (Linux).
+ * Verify a GPG detached signature (Linux).
  *
- * In production, this would invoke `gpg --verify` or use an OpenPGP
- * library to verify the detached signature against the public key.
+ * Verifies the signature against the supplied public key using algorithm-aware
+ * digest selection (`P-384 -> SHA384`, `P-521 -> SHA512`, `RSA >= 3072 -> SHA384`,
+ * `Ed25519 / Ed448 -> null`) and key-strength policy.
  */
 async function verifyGpg(
   input: VendorSignatureInput,
@@ -155,37 +179,43 @@ async function verifyGpg(
     };
   }
 
-  try {
-    const { createVerify } = await import("node:crypto");
-    const verifier = createVerify("SHA256");
-    verifier.update(input.artifactDigest);
-    const valid = verifier.verify(input.publicKey, input.signature, "base64");
+  const result = verifySignatureWithPolicy(
+    input.artifactDigest,
+    input.signature,
+    input.publicKey,
+    {
+      hashAlgorithm: input.hashAlgorithm,
+      requirePqcOr384: input.requirePqcOr384,
+      minEccBits: input.minEccBits,
+      minRsaBits: input.minRsaBits,
+    },
+  );
 
-    return {
-      valid,
-      format: "gpg",
-      signer: valid ? "gpg-signer" : undefined,
-      timestamp: valid ? Math.floor(Date.now() / 1000) : undefined,
-      error: valid ? undefined : "GPG signature verification failed",
-    };
-  } catch (error) {
-    return {
-      valid: false,
-      format: "gpg",
-      error: error instanceof Error ? error.message : "GPG verification error",
-    };
-  }
+  return {
+    valid: result.valid,
+    format: "gpg",
+    signer: result.valid ? "gpg-signer" : undefined,
+    digestUsed: result.digestUsed,
+    timestamp: result.valid ? Math.floor(Date.now() / 1000) : undefined,
+    error: result.valid
+      ? undefined
+      : (result.error ?? "GPG signature verification failed"),
+  };
 }
 
 /**
- * Extract subject/CN from a PEM certificate.
- * Simplified — in production, use a proper X.509 parser.
+ * Extract subject from a PEM X.509 certificate when present; falls back to
+ * `"vendor-certificate"` if PEM framing is present without parseable X.509
+ * metadata, or `"unknown"` for bare SPKI public keys.
  */
 function extractCertSubject(certPem: string): string {
-  // PEM certificate parsing would extract the Subject CN
-  // This is a placeholder for the actual X.509 parsing
   if (certPem.includes("BEGIN CERTIFICATE")) {
-    return "vendor-certificate";
+    try {
+      const cert = new X509Certificate(certPem);
+      return cert.subject || "vendor-certificate";
+    } catch {
+      return "vendor-certificate";
+    }
   }
   return "unknown";
 }
