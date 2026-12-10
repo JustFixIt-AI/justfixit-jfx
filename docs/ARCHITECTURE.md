@@ -2,7 +2,7 @@
 
 How the TypeScript JFX toolkit is organised, how a package moves from a draft
 to an executed fix, and where the trust decisions are made. Grounded in the
-code at export commit `891af816759e`; unconfirmed points are marked
+code at export commit `51af2333898d`; unconfirmed points are marked
 **TODO**.
 
 ## 1. Big picture
@@ -48,11 +48,11 @@ the same schema, vocabulary and signature contract.
 | Package | Depends on (runtime) | Role |
 | --- | --- | --- |
 | `@justfixit/shared-types` | – | `JfxPackage`, `JfxMetadata`, `JfxSignatures`, `JfxProvenance`, `ExecutionResult`, … |
-| `@justfixit/jfx-lang` | `shared-types`, `canonicalize`, `zod` (dev: `ai-providers`, `tsx`) | Schema, validator, parser, operations, translators, dry-run, interpreter, executor, signature contract, CLIs, grammar |
-| `@justfixit/signing` | `shared-types`, `sigstore`, `tuf-js`, `@google-cloud/kms` | Cloud/CI signing: Sigstore keyless (Fulcio cert + Rekor log), KMS platform co-sign, TUF delegations, Merkle trees, vendor formats (Authenticode, Apple notarization, GPG), revocation |
+| `@justfixit/jfx-lang` | `shared-types`, `signing`, `canonicalize`, `zod` (dev: `ai-providers`, `tsx`) | Schema, validator, parser, 52 operations, translators, dry-run, interpreter, executor, Ed25519 + Hybrid v2 signature contract, fail-closed `jfx` (`cli`) & `justfix` CLIs, pure `node:crypto` `keygen`/`sign`/`verify`, grammar |
+| `@justfixit/signing` | `shared-types`, `sigstore`, `tuf-js`, `@google-cloud/kms` | Cloud/CI signing: Hybrid v2 (`ML-DSA-87 + ECDSA P-384`), Sigstore keyless (Fulcio cert + Rekor log), KMS platform co-sign, TUF delegations, Merkle trees, vendor formats (Authenticode, Apple notarization, GPG), revocation |
 | `@justfixit/ai-providers` | `zod`, `@opentelemetry/api` (peers: `@anthropic-ai/sdk`, `firebase-admin`) | Provider registry and router with cost tracking and circuit breaking; `createCommunityRouter` (inference disabled or loopback Ollama only); token stores (memory, Firestore) |
 
-Build order (`pnpm build`): shared-types → ai-providers → jfx-lang → signing.
+Build order (`pnpm build`): shared-types → ai-providers → signing → jfx-lang.
 
 ## 3. Inside `jfx-lang`
 
@@ -61,7 +61,7 @@ flowchart TB
   SCH[schema/jfx-package.schema.json]
   VAL[validator.ts]
   PAR[parser.ts]
-  OPS[operations/*<br/>registry: 50 ops]
+  OPS[operations/*<br/>registry: 52 ops]
   DEN[config/denied-paths.ts]
   PLT[platform/windows.ts<br/>macos.ts linux.ts]
   DRY[dry-run.ts]
@@ -101,8 +101,8 @@ flowchart TB
 | `interpreter.ts` | Runs steps in order with `on_fail` semantics (`CONTINUE`, `ABORT`, `ROLLBACK`, `LOG_WARNING`, `RETRY`), rollback, `IF`/`END_IF`, `$variable` capture and substitution, per-step timeout (default 300 s), step events. |
 | `executor.ts` | `createRealExecutor`: `child_process.execFile` (no shell), executable allowlist, dangerous-pattern rejection (`curl … | sh`), `sudo` for elevated steps on macOS/Linux, `skipElevated` for `--no-sudo`. |
 | `signature-contract.ts` | `computeContentHash`, `signContentHash`, `verifyEd25519`, `verifyPackage`, `derivePublicKeyHex`. |
-| `cli.ts` | Validate → `--dry-run` plan, or real execution through interpreter + executor. **No signature check.** |
-| `justfix.ts` | Natural-language front end: load `fixtures/packages` for this OS → AI picks a fixture (`ai-diagnose.ts`) → **verify signature** (refuse if invalid) → dry-run plan → ask `[Y/n]` → execute. |
+| `cli.ts` | Dry-run by default (verifying declared `content_hash`), pure `node:crypto` `keygen`/`sign`/`verify` subcommands, and fail-closed `--execute` requiring validation + cryptographic signature check (`--trusted-key` / `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX` / production key) + interactive TTY `"yes"` confirmation before printing `Mode: REAL`. |
+| `justfix.ts` | Natural-language front end with the exact same fail-closed contract as `cli.ts`: dry-run by default, no `--auto-approve`, no `[Y/n]` default-yes, no `dev-trusted-pubkey.hex` fallback; requires `--execute`, valid signature under a trusted key, and TTY `"yes"` confirmation. |
 | `fixture-catalog.ts` | Loads and summarises fixture packages, with a failure report. |
 | `grammar/jfx.gbnf` | GBNF grammar for llama.cpp-style constrained generation; embedded by the Rust agent's generator. **TODO:** older shape than the schema. |
 
@@ -150,16 +150,13 @@ instead of the Rust runtime.
 | Sensitive paths | Denied for all file operations. | `config/denied-paths.ts`, `parser.ts` |
 | Process launch | `execFile` with an executable allowlist, no shell. | `executor.ts` |
 | Model output | Treated as a suggestion: `justfix` still verifies the chosen package and asks for confirmation; the Rust agent constrains generation with the grammar and re-validates. | `justfix.ts`, agent |
-| Test vs official keys | `fixtures/dev-trusted-pubkey.hex` and demo keys are test-only. Official key: `config/trust/jfx-production-public-key.hex` (public half only). | `config/trust/README.md` |
-| `cli` | Not a trust boundary: no signature check. Use only with `--dry-run`. | `cli.ts` |
+| Test vs official keys | `fixtures/dev-trusted-pubkey.hex` and demo keys are test-only and never trusted by default. Official key: `config/trust/jfx-production-public-key.hex` (public half only). | `config/trust/README.md` |
+| `cli` and `justfix` | Dry-run by default (`content_hash` verified). Real execution requires `--execute`, cryptographic signature verification under a trusted key, and explicit interactive TTY `"yes"` confirmation. | `cli.ts`, `justfix.ts` |
 
 ## 6. Update and release flow
 
-- **Today:** build from source; nothing is published to npm.
-- **Planned** ([RELEASE_STATUS](public/RELEASE_STATUS.md#how-changes-are-checked)):
-  pull-request CI on GitHub-hosted runners with no secrets; tagged releases
-  publish npm packages with provenance from a protected job.
-- **TODO:** no GitHub Actions workflow is included yet.
+- **Today:** build from source; `@justfixit/jfx-lang` is `"private": false` with a `jfx` bin (`dist/cli.js`), not published to npm yet.
+- Pull requests are checked by GitHub Actions CI on GitHub-hosted runners with no secrets; see [RELEASE_STATUS](public/RELEASE_STATUS.md).
 - Official fix packages are released through the signed catalog, not through
   this repository. The agent's catalog sync and bootstrap are described in
   `justfixit-agent`.

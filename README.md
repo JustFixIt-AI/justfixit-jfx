@@ -7,13 +7,18 @@ repository holds the TypeScript tools for **writing, validating, previewing
 and signing** JFX packages.
 
 > **Status: source preview.** This repository is a curated snapshot of the
-> JustFixIt source, exported from source commit `891af816759e`. Repository
+> JustFixIt source, exported from source commit `51af2333898d`. Repository
 > history is not published. No package is on npm yet. See
 > [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
 
-> **Safety first.** The CLI in this repository executes real commands unless
-> you pass `--dry-run`. Every example below uses `--dry-run`. Keep it that way
-> unless you are on a disposable machine.
+> **Safety first.** Both `jfx` (`cli`) and `justfix` default to **dry-run**
+> (`--dry-run` is implicit; zero host changes). Real execution requires
+> `--execute`, schema + step validation, cryptographic signature verification
+> against a trusted key (`--trusted-key <hex|path>`,
+> `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, or bundled
+> `config/trust/jfx-production-public-key.hex` — never the test dev key by
+> default), and interactive TTY confirmation typing `"yes"`. Only run
+> `--execute` on a disposable machine or VM.
 
 ## Contents
 
@@ -57,10 +62,12 @@ and Linux**. Four public Apache-2.0 GitHub repositories plus an optional managed
 
 ## How to download and use
 
+Requires **Node.js 22–26** (Node 24 LTS recommended) and standalone **pnpm 10.34.5+**.
+(Node 25+ no longer ships Corepack; install standalone `pnpm` via `npm install -g pnpm` or your OS package manager — it honors `packageManager` automatically.)
+
 ```bash
 git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
 cd justfixit-jfx
-corepack enable
 pnpm install --frozen-lockfile
 pnpm build
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm \
@@ -75,7 +82,7 @@ Everything above runs **100% offline** and makes **zero changes** to your comput
    (see [Writing and submitting a JFX fix](#writing-and-submitting-a-jfx-fix)).
 2. **Improve the JFX schema, validator, and platform translators** (`packages/jfx-lang`).
 3. **Add unit and cross-OS dry-run tests** that run offline without paid API keys.
-4. **Review security boundaries** and report vulnerabilities privately via `SECURITY.md`.
+4. **Review security boundaries** and report vulnerabilities privately — see [Security reporting](#security-reporting).
 
 ## What this repository is
 
@@ -83,8 +90,8 @@ Four TypeScript packages and the fixtures they are tested against:
 
 | Package | npm name | What it gives you |
 | --- | --- | --- |
-| `packages/jfx-lang` | `@justfixit/jfx-lang` | JSON schema, validator, operation registry (50 operations), parser for one-line operations, dry-run planner for Windows/macOS/Linux, reference interpreter and real executor, `cli` and `justfix` command-line tools, Ed25519 signature contract, GBNF grammar for constrained model output. |
-| `packages/signing` | `@justfixit/signing` | Wider signing tooling for cloud/CI use: Sigstore keyless signing (Fulcio + Rekor), Google Cloud KMS platform co-signing, TUF delegations, Merkle trees, vendor-native signature checks, revocation. |
+| `packages/jfx-lang` | `@justfixit/jfx-lang` | JSON schema, validator, operation registry (**52** operations), parser for one-line operations, dry-run planner for Windows/macOS/Linux, reference interpreter and real executor, fail-closed `jfx` (`cli`) and `justfix` CLIs, pure `node:crypto` `jfx keygen` / `sign` / `verify` subcommands, Ed25519 + Hybrid v2 signature contract, GBNF grammar for constrained model output. |
+| `packages/signing` | `@justfixit/signing` | Wider signing tooling for cloud/CI use: Hybrid v2 (`ML-DSA-87 + ECDSA P-384`), Sigstore keyless signing (Fulcio + Rekor), Google Cloud KMS platform co-signing, TUF delegations, Merkle trees, vendor-native signature checks, revocation. |
 | `packages/shared-types` | `@justfixit/shared-types` | TypeScript interfaces shared across JustFixIt (`JfxPackage`, `SystemState`, …). |
 | `packages/ai-providers` | `@justfixit/ai-providers` | Optional model router (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, Mistral, OpenRouter, Perplexity, Ollama) plus `createCommunityRouter`, which has inference **off** unless you pass a local Ollama model. Only needed for AI diagnosis. |
 
@@ -97,18 +104,21 @@ Four TypeScript packages and the fixtures they are tested against:
 
 ## Status and known gaps
 
-- Parsing, validation, hashing, signature verification and dry-run work and
-  are covered by tests (`packages/jfx-lang/tests`, `packages/signing/tests`,
+- Parsing, validation, hashing, Ed25519 + Hybrid v2 signature verification,
+  `jfx keygen` / `sign` / `verify`, and dry-run planning work and are covered
+  by tests (`packages/jfx-lang/tests`, `packages/signing/tests`,
   `packages/ai-providers/tests`).
 - **The Rust crate in `justfixit-agent` is the runtime users get.** The
-  TypeScript interpreter here is a reference implementation and an authoring
-  aid. `packages/jfx-lang/README.md` still carries an older "archived"
-  banner; **TODO (maintainers):** reconcile that banner with the public
-  authoring guides that use this package.
-- **The `cli` script does not check signatures before real execution.** It
-  validates structure and then, without `--dry-run`, runs the steps. The
-  `justfix` script does refuse unsigned or badly signed packages. Treat `cli`
-  as preview-only.
+  TypeScript interpreter here is a reference implementation and authoring
+  toolkit enforcing the exact same 52-operation vocabulary.
+- **Fail-closed CLI execution (`jfx` and `justfix`):** Both `cli` (`jfx` bin)
+  and `justfix` default to dry-run (`--dry-run` is implicit), verify declared
+  `signatures.content_hash` in dry-run (exiting non-zero on mismatch), and
+  require `--execute`, schema/step validation, cryptographic signature
+  verification (never falling back to `fixtures/dev-trusted-pubkey.hex`), and
+  explicit interactive TTY confirmation (`"yes"`) before printing `Mode: REAL`
+  or invoking any executor. `--auto-approve` and default-yes `[Y/n]` are not
+  supported.
 - The bundled example checker (`docs/public/examples/check-jfx-example.mjs`)
   validates structure, content hash, all three OS plans, and in-memory signing
   with the optional `certificate` field omitted, printing `PASS` across all
@@ -117,24 +127,26 @@ Four TypeScript packages and the fixtures they are tested against:
   constrain model output) describes an older shape (`metadata`, `diagnose`,
   `steps`, `rollback`, `verify`) than the JSON schema (`diagnostics`,
   `execution.steps`, `verification`, …). Align them.
-- **TODO:** `packages/jfx-lang/package.json` has `build:rust`, `test:rust` and
-  `lint:rust` scripts that `cd rust`; there is no `rust/` directory in this
-  repository. The Rust code is in `justfixit-agent`.
-- **TODO:** no ESLint configuration is included, so the `lint` scripts do not
-  run as-is.
-- `@justfixit/jfx-lang` and `@justfixit/ai-providers` are `private` in
-  `package.json`; `@justfixit/signing` and `@justfixit/shared-types` are
-  publishable but not on npm yet.
+- **Note on Rust scripts:** `packages/jfx-lang/package.json` defines
+  `build:rust`, `test:rust`, and `lint:rust` scripts that `cd ../local-agent`
+  (the monorepo layout); the Rust runtime lives in the separate
+  [`JustFixIt-AI/justfixit-agent`](https://github.com/JustFixIt-AI/justfixit-agent)
+  repository.
+- **TODO:** no ESLint configuration is included in this standalone export, so
+  `pnpm lint` is run in the upstream monorepo.
+- **Publish status:** `@justfixit/jfx-lang` (`"private": false`, bin `jfx` ->
+  `dist/cli.js`), `@justfixit/signing`, and `@justfixit/shared-types` are
+  publishable, and `@justfixit/ai-providers` is `private`, **but no package is
+  published to npm yet**. Build and run from source.
 
 ## Quick start
 
 ```sh
 git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
 cd justfixit-jfx
-corepack enable                       # pinned pnpm 10.34.5
 pnpm install --frozen-lockfile
-pnpm build                            # shared-types → ai-providers → jfx-lang → signing
-pnpm --filter @justfixit/jfx-lang cli --dry-run ../../docs/public/examples/preview.jfx.json
+pnpm build                            # shared-types → ai-providers → signing → jfx-lang
+pnpm --filter @justfixit/jfx-lang cli ../../docs/public/examples/preview.jfx.json
 ```
 
 Expected: a header with `Mode: DRY RUN` and one step, `GET_OS_VERSION`,
@@ -146,14 +158,14 @@ No keys, accounts or paid services are needed to build, test or preview.
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Node.js | 24 LTS (root `package.json`: ≥ 20) | same | same |
-| pnpm | 10.34.5 via Corepack | same | same |
+| Node.js | 22–26 (24 LTS recommended; root `package.json`: ≥ 20) | same | same |
+| pnpm | 10.34.5+ (standalone `pnpm`; Node 25+ no longer bundles Corepack) | same | same |
 | Git | any recent | any recent | Git for Windows |
 | Native toolchain | none | none | none |
 | Disk / RAM | about 1 GB for `node_modules`; 4 GB RAM | same | same |
 | Verified | yes (macOS arm64) | yes (Debian 13 x86_64) | not yet |
 
-Node/Corepack install steps per OS: [docs/public/SETUP.md](docs/public/SETUP.md#1-install-prerequisites).
+Prerequisite install steps: [docs/public/SETUP.md](docs/public/SETUP.md).
 You do not need Rust, CMake or protoc for this repository.
 
 ## Repository layout
@@ -178,8 +190,8 @@ justfixit-jfx/
 │           ├── preview.jfx.json       minimal read-only package
 │           └── check-jfx-example.mjs  end-to-end checker (validate, hash, plan ×3)
 ├── fixtures/                          test data (not an official catalog)
-│   ├── dev-trusted-pubkey.hex         TEST-ONLY public key used by `justfix` by default
-│   ├── packages/                      37 flat example packages (*.json)
+│   ├── dev-trusted-pubkey.hex         TEST-ONLY public key (all 35 fixtures signed with it; never trusted by default)
+│   ├── packages/                      35 flat example packages (*.json)
 │   ├── structured/                    catalog-shaped tree: <tier>/<namespace>/<id>/<version>.jfx
 │   │   ├── community/                 community-tier examples (io.justfixit.gaming)
 │   │   └── experimental/              experimental-tier examples (generic, Minecraft, Roblox, Skyrim)
@@ -229,17 +241,31 @@ pnpm --filter @justfixit/signing exec vitest run --pool=forks
 pnpm --filter @justfixit/ai-providers exec vitest run --pool=forks
 ```
 
-Preview tools (always `--dry-run`):
+Preview, signing, and verification tools (dry-run is the default):
 
 ```sh
-# Plan one package for your current OS
-pnpm --filter @justfixit/jfx-lang cli --dry-run ../../fixtures/packages/com.generic.apt-fix.broken.json
+# Plan one package for your current OS (dry-run default; verifies content_hash)
+pnpm --filter @justfixit/jfx-lang cli ../../fixtures/packages/com.generic.apt-fix.broken.json
 
 # Full example check: validate, hash, unsigned-must-not-verify, plan for all 3 OSes, unknown op rejected
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
 
-# Describe a problem in words; needs a model (see Configuration). Verifies the signature first.
-pnpm --filter @justfixit/jfx-lang justfix --dry-run "dns is slow"
+# Generate a local developer Ed25519 keypair, sign a package, and verify it (pure node:crypto — macOS, Linux, Windows)
+pnpm --filter @justfixit/jfx-lang cli keygen --out /tmp/jfx-dev-keys
+pnpm --filter @justfixit/jfx-lang cli sign ../../docs/public/examples/preview.jfx.json \
+  --private-key /tmp/jfx-dev-keys/jfx-dev-private.pem \
+  --out /tmp/preview.signed.json
+pnpm --filter @justfixit/jfx-lang cli verify /tmp/preview.signed.json \
+  --trusted-key /tmp/jfx-dev-keys/jfx-dev-public.hex
+
+# Describe a problem in words (dry-run default; requires a configured model provider)
+pnpm --filter @justfixit/jfx-lang justfix "dns is slow"
+
+# Real execution (disposable machine/VM only): requires --execute, valid signature under
+# --trusted-key / JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX / production key, and TTY "yes" confirmation
+pnpm --filter @justfixit/jfx-lang cli --execute \
+  --trusted-key /tmp/jfx-dev-keys/jfx-dev-public.hex \
+  /tmp/preview.signed.json
 ```
 
 `pnpm --filter` runs inside the package directory, which is why paths start
@@ -251,7 +277,7 @@ Nothing is needed to build, test or preview. Optional settings:
 
 | Variable | Used by | Meaning | If unset |
 | --- | --- | --- | --- |
-| `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX` | `justfix` | 64-hex Ed25519 public key that packages must verify against. | Falls back to `fixtures/dev-trusted-pubkey.hex`, a **test-only** key. If neither exists, verification fails closed. |
+| `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX` | `jfx` (`cli`) and `justfix` | 64-hex Ed25519 public key that packages must verify against when `--execute` or `jfx verify` is used (overridden by `--trusted-key <hex\|path>`). | Falls back to bundled `config/trust/jfx-production-public-key.hex` (never `fixtures/dev-trusted-pubkey.hex`). If no trust root exists, verification fails closed. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_AI_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `PERPLEXITY_API_KEY` | `ai-providers` `createRouter` (used by `justfix` AI diagnosis) | Your own model account; you pay the provider. | That provider is skipped. |
 | `OLLAMA_BASE_URL` | `ai-providers` | Local Ollama endpoint. | Loopback default in the legacy router; the community router requires an explicit model. |
 | `JUSTFIXIT_AI_DEFAULT_STRATEGY` | `ai-providers` | Default routing strategy. | Built-in default. |
@@ -399,13 +425,23 @@ run steps 4–8 below.
      "$PWD/my-fix.jfx.json"
    ```
    Paste the returned `sha256:...` value into `signatures.content_hash`.
-5. **Validate and preview** (never without `--dry-run`):
-   `pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"`.
+5. **Validate and preview** (dry-run is the default and also verifies `signatures.content_hash`):
+   `pnpm --filter @justfixit/jfx-lang cli "$PWD/my-fix.jfx.json"`.
    Fix every validation error and inspect the translated commands for your OS.
    For other OSes call `dryRunPackage(pkg, "windows" | "macos" | "linux")`.
-6. **Test for real only on a disposable machine or VM with a backup**, if at
-   all. Contributors are not expected to run real repairs. To sign your own
-   package for a private self-hosted catalog, use `buildSignedCatalog` in
+6. **Sign and verify locally with your own developer key** (cross-platform pure
+   `node:crypto`, zero `openssl` dependency):
+   ```sh
+   pnpm --filter @justfixit/jfx-lang cli keygen --out ./tmp-keys
+   pnpm --filter @justfixit/jfx-lang cli sign "$PWD/my-fix.jfx.json" \
+     --private-key ./tmp-keys/jfx-dev-private.pem \
+     --out "$PWD/my-fix.signed.json"
+   pnpm --filter @justfixit/jfx-lang cli verify "$PWD/my-fix.signed.json" \
+     --trusted-key ./tmp-keys/jfx-dev-public.hex
+   ```
+   Test `--execute` only on a disposable machine or VM with a backup:
+   `pnpm --filter @justfixit/jfx-lang cli --execute --trusted-key ./tmp-keys/jfx-dev-public.hex "$PWD/my-fix.signed.json"` (you will be prompted on an interactive TTY to type `"yes"`).
+   To sign a full private catalog, use `buildSignedCatalog` in
    [`justfixit-cloud-ce`](https://github.com/JustFixIt-AI/justfixit-cloud-ce).
 7. **Submit** a pull request (with `git commit -s` DCO sign-off) containing the
    **unsigned** package (`content_hash` only), the problem it fixes, the
@@ -434,16 +470,14 @@ Rust runtime implements the same contract and both are checked against
 
 | Where | Trusted key |
 | --- | --- |
-| `justfix` (this repo) | `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, else the test-only `fixtures/dev-trusted-pubkey.hex`. |
-| `cli` (this repo) | none: **no signature check** (preview only). |
+| `jfx` (`cli.ts`) and `justfix` (`justfix.ts`) | `--trusted-key <hex\|path>` (.hex, SPKI .pem, or Hybrid v2 .json), else `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, else bundled `config/trust/jfx-production-public-key.hex`. **Never** falls back to `fixtures/dev-trusted-pubkey.hex`. Both default to dry-run and require `--execute` + interactive TTY `"yes"` confirmation to run. |
 | Local agent (`justfixit-agent`) | Compiled in at build time: `JUSTFIXIT_BUILD_TRUSTED_KEY`, `JUSTFIXIT_BUILD_TRUSTED_KEY_FILE`, else `config/trust/jfx-production-public-key.hex`. Release builds refuse the demo key. |
 
 The official private key is held only by the maintainers and is never in this
 repository. A package that verifies under the test key or your own key is
-**not** an official JustFixIt package. To sign your own packages for your own
-agent build, generate a key pair as shown in
-[docs/public/SETUP.md](docs/public/SETUP.md#5-agent-rust-and-unsigned-desktop-app)
-and use `signContentHash`.
+**not** an official JustFixIt package. To generate a developer keypair, sign,
+and verify your own packages on stock macOS, Linux, or Windows (no `openssl`
+required), use `jfx keygen`, `jfx sign`, and `jfx verify` shown above.
 
 `@justfixit/signing` adds optional layers used by the maintainers' cloud and
 CI tooling (Sigstore transparency log entries, KMS co-signing, TUF vendor
