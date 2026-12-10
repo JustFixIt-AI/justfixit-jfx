@@ -2,9 +2,9 @@
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
  "version": 1,
- "serialNumber": "urn:uuid:28632ca6-5c4b-4daf-a276-1fb2693bf3bc",
+ "serialNumber": "urn:uuid:1265a5b4-a367-4945-90ed-830715946e21",
  "metadata": {
-  "timestamp": "2026-12-10T01:29:36Z",
+  "timestamp": "2026-12-10T17:21:29Z",
   "tools": {
    "components": [
     {
@@ -26,7 +26,7 @@
    "properties": [
     {
      "name": "justfixit:source_commit",
-     "value": "51af2333898d510aed5d64b3768c0b0e9e9d299a"
+     "value": "3aa1fe828ea4356d14fbd358b0d89921ca95bd46"
     }
    ]
   }

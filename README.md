@@ -7,7 +7,7 @@ repository holds the TypeScript tools for **writing, validating, previewing
 and signing** JFX packages.
 
 > **Status: source preview.** This repository is a curated snapshot of the
-> JustFixIt source, exported from source commit `51af2333898d`. Repository
+> JustFixIt source, exported from source commit `3aa1fe828ea4`. Repository
 > history is not published. No package is on npm yet. See
 > [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
 
@@ -90,7 +90,7 @@ Four TypeScript packages and the fixtures they are tested against:
 
 | Package | npm name | What it gives you |
 | --- | --- | --- |
-| `packages/jfx-lang` | `@justfixit/jfx-lang` | JSON schema, validator, operation registry (**52** operations), parser for one-line operations, dry-run planner for Windows/macOS/Linux, reference interpreter and real executor, fail-closed `jfx` (`cli`) and `justfix` CLIs, pure `node:crypto` `jfx keygen` / `sign` / `verify` subcommands, Ed25519 + Hybrid v2 signature contract, GBNF grammar for constrained model output. |
+| `packages/jfx-lang` | `@justfixit/jfx-lang` | JSON schema, validator, operation registry (**52** operations), parser for one-line operations, deterministic PowerShell / Bash -> JFX 1.0 converter (`jfx convert` / `convertScriptToJfx`), dry-run planner for Windows/macOS/Linux, reference interpreter and real executor, fail-closed `jfx` (`cli`) and `justfix` CLIs, pure `node:crypto` `jfx keygen` / `sign` / `verify` subcommands, Ed25519 + Hybrid v2 signature contract, GBNF grammar for constrained model output. |
 | `packages/signing` | `@justfixit/signing` | Wider signing tooling for cloud/CI use: Hybrid v2 (`ML-DSA-87 + ECDSA P-384`), Sigstore keyless signing (Fulcio + Rekor), Google Cloud KMS platform co-signing, TUF delegations, Merkle trees, vendor-native signature checks, revocation. |
 | `packages/shared-types` | `@justfixit/shared-types` | TypeScript interfaces shared across JustFixIt (`JfxPackage`, `SystemState`, …). |
 | `packages/ai-providers` | `@justfixit/ai-providers` | Optional model router (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, Mistral, OpenRouter, Perplexity, Ollama) plus `createCommunityRouter`, which has inference **off** unless you pass a local Ollama model. Only needed for AI diagnosis. |
@@ -105,7 +105,8 @@ Four TypeScript packages and the fixtures they are tested against:
 ## Status and known gaps
 
 - Parsing, validation, hashing, Ed25519 + Hybrid v2 signature verification,
-  `jfx keygen` / `sign` / `verify`, and dry-run planning work and are covered
+  `jfx keygen` / `sign` / `verify`, `jfx convert` (PowerShell / Bash -> JFX 1.0),
+  and dry-run planning work and are covered
   by tests (`packages/jfx-lang/tests`, `packages/signing/tests`,
   `packages/ai-providers/tests`).
 - **The Rust crate in `justfixit-agent` is the runtime users get.** The
@@ -213,8 +214,10 @@ justfixit-jfx/
     │   │   ├── signature.ts           re-exports + content-hash-only check
     │   │   ├── fixture-catalog.ts     loads fixtures/packages for `justfix`
     │   │   ├── ai-diagnose.ts         optional AI matching of a problem to a fixture
+    │   │   ├── converter-core.ts      browser-safe PowerShell / Bash -> JFX 1.0 converter core
+    │   │   ├── converter.ts           Node converter API (validate + hash + dry-run)
     │   │   ├── config/denied-paths.ts sensitive paths no package may touch
-    │   │   ├── cli.ts                 `pnpm … cli` (validate + dry-run or execute)
+    │   │   ├── cli.ts                 `pnpm … cli` (validate + dry-run, --execute, keygen/sign/verify/convert)
     │   │   ├── justfix.ts             `pnpm … justfix "<problem>"` (AI + verify + confirm)
     │   │   └── index.ts               public API
     │   └── tests/
@@ -249,6 +252,14 @@ pnpm --filter @justfixit/jfx-lang cli ../../fixtures/packages/com.generic.apt-fi
 
 # Full example check: validate, hash, unsigned-must-not-verify, plan for all 3 OSes, unknown op rejected
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
+
+# Convert an existing PowerShell (.ps1) or Bash (.sh) remediation script into a validated JFX 1.0 package
+pnpm --filter @justfixit/jfx-lang cli convert "$PWD/my-fix.ps1" \
+  --platform windows \
+  --id org.example.my-fix \
+  --name "My Remediation Fix" \
+  --out /tmp/my-fix.jfx.json \
+  --strict
 
 # Generate a local developer Ed25519 keypair, sign a package, and verify it (pure node:crypto — macOS, Linux, Windows)
 pnpm --filter @justfixit/jfx-lang cli keygen --out /tmp/jfx-dev-keys
@@ -382,11 +393,31 @@ only launches executables on an allowlist and rejects patterns such as
 
 ## Writing and submitting a JFX fix
 
-You can author a JFX package **by hand** or **draft it with any AI assistant
-(local Ollama, Claude, or ChatGPT)** and then validate it deterministically with
+You can author a JFX package **by converting an existing PowerShell or Bash script**,
+**by hand**, or **by drafting it with any AI assistant
+(local Ollama, Claude, or ChatGPT)** and validating it deterministically with
 the JFX toolkit.
 
-### Option A: Generate a draft with an AI assistant (recommended)
+### Option A: Convert a PowerShell or Bash script (`jfx convert`)
+
+```sh
+pnpm --filter @justfixit/jfx-lang cli convert "$PWD/my-fix.ps1" \
+  --platform windows \
+  --id org.example.my-fix \
+  --name "My Remediation Fix" \
+  --out "$PWD/my-fix.jfx.json" \
+  --strict
+```
+
+`jfx convert` deterministically maps safe remediation commands (services, DNS flush,
+safe single-file operations, non-sensitive Windows registry edits, package installs/updates,
+allowlisted `sfc`/`dism`/`netsh`/`mpcmdrun`, and logging) into JFX 1.0 steps, synthesizes
+`rollback.steps`, `verification.success_criteria`, and RFC 8785 `signatures.content_hash`,
+and fails closed on symlinks, oversized (>256 KiB) inputs, pipes, subshells, control flow,
+arbitrary execution (`iex`, `curl | sh`, `Start-Process`), wildcards, recursive deletes,
+or denied paths. Inspect the generated package with `jfx --dry-run` and proceed to step 5 below.
+
+### Option B: Generate a draft with an AI assistant (recommended)
 
 Paste the following prompt into Claude, ChatGPT, or a local Ollama model, along
 with your specific OS symptom and `packages/jfx-lang/src/schema/jfx-package.schema.json`:
@@ -409,7 +440,7 @@ Hard rules:
 Save the generated JSON as `my-fix.jfx.json`, review every step yourself, and
 run steps 4–8 below.
 
-### Option B: Author from the bundled template
+### Option C: Author from the bundled template
 
 1. **Set up** with [Quick start](#quick-start).
 2. **Copy the example:** `cp docs/public/examples/preview.jfx.json my-fix.jfx.json`
