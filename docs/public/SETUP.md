@@ -115,7 +115,7 @@ const contentHash = computeContentHash(pkg);
 const sig = signContentHash(contentHash, seedHex);
 pkg.signatures = {
   content_hash: contentHash,
-  vendor: { signer: "local-dev", signature: sig, timestamp: new Date().toISOString() },
+  vendor: { signer: "local-dev", signature: sig },
 };
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
 const result = verifyPackage(pkg, pubHex);

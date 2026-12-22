@@ -7,7 +7,7 @@ repository holds the TypeScript tools for **writing, validating, previewing
 and signing** JFX packages.
 
 > **Status: source preview.** This repository is a curated snapshot of the
-> JustFixIt source, exported from source commit `efbfcc1f5276`. Repository
+> JustFixIt source, exported from source commit `4f81d496e42f`. Repository
 > history is not published. No package is on npm yet. See
 > [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
 
@@ -159,7 +159,7 @@ No keys, accounts or paid services are needed to build, test or preview.
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Node.js | 22–26 (24 LTS recommended; root `package.json`: ≥ 20) | same | same |
+| Node.js | 22–26 (24 LTS recommended; root `package.json`: ≥ 22) | same | same |
 | pnpm | 10.34.5+ (standalone `pnpm`; Node 25+ no longer bundles Corepack) | same | same |
 | Git | any recent | any recent | Git for Windows |
 | Native toolchain | none | none | none |
@@ -191,11 +191,11 @@ justfixit-jfx/
 │           ├── preview.jfx.json       minimal read-only package
 │           └── check-jfx-example.mjs  end-to-end checker (validate, hash, plan ×3)
 ├── fixtures/                          test data (not an official catalog)
-│   ├── dev-trusted-pubkey.hex         TEST-ONLY public key (all 35 fixtures signed with it; never trusted by default)
-│   ├── packages/                      35 flat example packages (*.json)
+│   ├── dev-trusted-pubkey.hex         TEST-ONLY public key (all 34 fixtures signed with it; never trusted by default)
+│   ├── packages/                      34 flat example packages (*.json)
 │   ├── structured/                    catalog-shaped tree: <tier>/<namespace>/<id>/<version>.jfx
-│   │   ├── community/                 community-tier examples (io.justfixit.gaming)
-│   │   └── experimental/              experimental-tier examples (generic, Minecraft, Roblox, Skyrim)
+│   │   ├── community/                 community-tier examples (browser, diagnostics, partner, performance, recovery, security)
+│   │   └── experimental/              experimental-tier examples (generic, Roblox, Skyrim, Steam)
 │   ├── signing/                       golden test vectors (valid, tampered, body-tampered)
 │   └── test/                          negative and provenance test packages
 └── packages/
@@ -463,15 +463,19 @@ run steps 4–8 below.
 6. **Sign and verify locally with your own developer key** (cross-platform pure
    `node:crypto`, zero `openssl` dependency):
    ```sh
-   pnpm --filter @justfixit/jfx-lang cli keygen --out ./tmp-keys
+   # Keys go OUTSIDE the repository. A relative --out would land in packages/jfx-lang/
+   # (pnpm runs the CLI there), one `git add -A` away from committing a private key.
+   KEYS="$HOME/.justfixit-dev/keys"
+   mkdir -p "$KEYS" && chmod 700 "$KEYS"
+   pnpm --filter @justfixit/jfx-lang cli keygen --out "$KEYS"
    pnpm --filter @justfixit/jfx-lang cli sign "$PWD/my-fix.jfx.json" \
-     --private-key ./tmp-keys/jfx-dev-private.pem \
+     --private-key "$KEYS/jfx-dev-private.pem" \
      --out "$PWD/my-fix.signed.json"
    pnpm --filter @justfixit/jfx-lang cli verify "$PWD/my-fix.signed.json" \
-     --trusted-key ./tmp-keys/jfx-dev-public.hex
+     --trusted-key "$KEYS/jfx-dev-public.hex"
    ```
    Test `--execute` only on a disposable machine or VM with a backup:
-   `pnpm --filter @justfixit/jfx-lang cli --execute --trusted-key ./tmp-keys/jfx-dev-public.hex "$PWD/my-fix.signed.json"` (you will be prompted on an interactive TTY to type `"yes"`).
+   `pnpm --filter @justfixit/jfx-lang cli --execute --trusted-key "$KEYS/jfx-dev-public.hex" "$PWD/my-fix.signed.json"` (you will be prompted on an interactive TTY to type `"yes"`).
    To sign a full private catalog, use `buildSignedCatalog` in
    [`justfixit-cloud-ce`](https://github.com/JustFixIt-AI/justfixit-cloud-ce).
 7. **Submit** a pull request (with `git commit -s` DCO sign-off) containing the

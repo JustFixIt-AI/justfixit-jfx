@@ -13,10 +13,18 @@ Privacy Policy, and Legal FAQ are published at
   [CATALOG_LICENSE_POLICY.md](CATALOG_LICENSE_POLICY.md)) with fork-safe public
   CI, automated secret scanning, private-reference checks, and CycloneDX SBOM /
   third-party notices.
-- **Release tags:** `v0.1.0` was the initial public preview tag; security fixes
-  (including the dry-run-by-default CLI and fail-closed KMS config) landed on
-  `main` afterwards. Build from `main` until the next public preview tag
-  publishes.
+- **Release tags:** `v0.2.0-preview` is the current preview tag. Check out that
+  tag or build from `main`.
+- **Security note — do not use `v0.1.0`.** The `v0.1.0` tags still exist and
+  carry unsafe defaults that are fixed in `v0.2.0-preview`:
+  - `justfixit-jfx` `v0.1.0`: the JFX CLI executed packages by default and did
+    not verify signatures.
+  - `justfixit-mcp` `v0.1.0`: the Streamable HTTP transport had no inbound
+    authentication, and `justfixit_execute_fix` accepted caller-asserted consent.
+  - `justfixit-cloud-ce` `v0.1.0`: the server served a catalog without verifying
+    its signature.
+  In this repository `v0.2.0-preview` makes the CLI dry-run by default and
+  requires `--execute`, signature verification and a typed TTY confirmation.
 - **Safety defaults active:** the JFX CLI defaults to dry-run preview; real
   execution requires explicit `--execute`, full JFX schema/zero-shell validation,
   cryptographic signature verification, and interactive TTY confirmation.
@@ -49,5 +57,5 @@ Node 26.8, standalone pnpm 10.34.5; Linux x86_64 verified in CI):
 | `@justfixit/ai-providers` | Vitest suite (`OssFallbackRouter`, JFX-only output guard, SSRF protection, circuit breakers, `local_only` mode) | macOS arm64, Linux x86_64 CI |
 | `@justfixit/shared-types` | Strict TypeScript compilation (`tsc`) | macOS arm64, Linux x86_64 CI |
 
-npm package publication remains pending until the next public release cycle; install
-and run from source per [SETUP.md](SETUP.md).
+Package versions in this repository are `0.2.0-preview`. The packages are not
+published to npm; install and run from source per [SETUP.md](SETUP.md).
