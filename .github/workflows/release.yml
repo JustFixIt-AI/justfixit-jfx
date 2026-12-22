@@ -100,14 +100,25 @@ jobs:
 
       - name: Publish or update GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
-        with:
-          tag_name: ${{ steps.pkg.outputs.is_tag == 'true' && github.ref_name || format('v0.0.0-{0}', steps.pkg.outputs.version) }}
-          name: justfixit-jfx ${{ steps.pkg.outputs.version }}
-          prerelease: ${{ steps.pkg.outputs.is_prerelease == 'true' }}
-          generate_release_notes: true
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            release-dist/${{ steps.pkg.outputs.artifact }}
-            release-dist/SHA256SUMS.txt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.is_tag == 'true' && github.ref_name || format('v0.0.0-{0}', steps.pkg.outputs.version) }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          ARTIFACT: ${{ steps.pkg.outputs.artifact }}
+          IS_PRERELEASE: ${{ steps.pkg.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "release-dist/${ARTIFACT}" release-dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            EXTRA=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EXTRA+=(--prerelease)
+            fi
+            gh release create "$TAG" "release-dist/${ARTIFACT}" release-dist/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "justfixit-jfx ${VERSION}" \
+              --generate-notes \
+              "${EXTRA[@]}"
+          fi
