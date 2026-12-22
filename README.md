@@ -6,10 +6,12 @@ whether the fix applies, how to undo it and how to prove it worked. This
 repository holds the TypeScript tools for **writing, validating, previewing
 and signing** JFX packages.
 
-> **Status: source preview.** This repository is a curated snapshot of the
-> JustFixIt source, exported from source commit `5e5db2480818`. Repository
-> history is not published. No package is on npm yet. See
-> [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md).
+> **Status: canonical open-source repository.** `JustFixIt-AI/justfixit-jfx`
+> is the canonical, public-first open-source repository for the JFX toolkit.
+> See [GOVERNANCE.md](GOVERNANCE.md), [MAINTAINERS.md](MAINTAINERS.md),
+> [docs/public/RELEASE_STATUS.md](docs/public/RELEASE_STATUS.md), and legal
+> policies at [legal.justfixit.ai](https://legal.justfixit.ai). No package is
+> on npm yet.
 
 > **Safety first.** Both `jfx` (`cli`) and `justfix` default to **dry-run**
 > (`--dry-run` is implicit; zero host changes). Real execution requires
@@ -129,12 +131,12 @@ Four TypeScript packages and the fixtures they are tested against:
   `steps`, `rollback`, `verify`) than the JSON schema (`diagnostics`,
   `execution.steps`, `verification`, …). Align them.
 - **Note on Rust scripts:** `packages/jfx-lang/package.json` defines
-  `build:rust`, `test:rust`, and `lint:rust` scripts that `cd ../local-agent`
-  (the monorepo layout); the Rust runtime lives in the separate
+  `build:rust`, `test:rust`, and `lint:rust` scripts that reference
+  `../local-agent`; the Rust runtime lives in the separate
   [`JustFixIt-AI/justfixit-agent`](https://github.com/JustFixIt-AI/justfixit-agent)
   repository.
-- **TODO:** no ESLint configuration is included in this standalone export, so
-  `pnpm lint` is run in the upstream monorepo.
+- **TODO:** add a standalone ESLint configuration for `pnpm lint` in this
+  repository.
 - **Publish status:** `@justfixit/jfx-lang` (`"private": false`, bin `jfx` ->
   `dist/cli.js`), `@justfixit/signing`, and `@justfixit/shared-types` are
   publishable, and `@justfixit/ai-providers` is `private`, **but no package is
@@ -173,10 +175,10 @@ You do not need Rust, CMake or protoc for this repository.
 
 ```text
 justfixit-jfx/
-├── README.md, CONTRIBUTING.md
+├── README.md, CONTRIBUTING.md, GOVERNANCE.md, MAINTAINERS.md
 ├── LICENSE, NOTICE, TRADEMARKS.md     Apache-2.0, attribution, brand rules
 ├── THIRD_PARTY_NOTICES.md, sbom.cdx.json   dependency licenses, CycloneDX SBOM
-├── EXPORT_MANIFEST.json               source commit, checks, SHA-256 per file
+├── EXPORT_MANIFEST.json               initial export provenance manifest
 ├── package.json, pnpm-workspace.yaml, pnpm-lock.yaml, tsconfig.base.json
 ├── config/
 │   └── trust/
@@ -543,7 +545,8 @@ Architecture details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the full rules in
+See [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md),
+[MAINTAINERS.md](MAINTAINERS.md), and the full rules in
 [docs/public/CONTRIBUTING.md](docs/public/CONTRIBUTING.md). Language changes
 (new operations, schema fields) must land in the TypeScript toolkit, all three
 platform translators and the Rust runtime in `justfixit-agent` together.
@@ -593,5 +596,7 @@ Every pull request must include a
   [TRADEMARKS.md](TRADEMARKS.md).
 - **Third-party dependencies** keep their own licenses:
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [sbom.cdx.json](sbom.cdx.json).
+- **Legal, Terms of Service, and Privacy Policy:**
+  [legal.justfixit.ai](https://legal.justfixit.ai).
 
 Copyright 2026 JustFixIt.AI LLC.
