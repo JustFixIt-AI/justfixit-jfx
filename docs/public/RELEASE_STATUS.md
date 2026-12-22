@@ -6,17 +6,21 @@ This is the public release status for **`JustFixIt-AI/justfixit-jfx`**
 Privacy Policy, and Legal FAQ are published at
 [legal.justfixit.ai](https://legal.justfixit.ai).
 
-## Public Preview (live) & GA roadmap
+## Canonical Public-First Status & Roadmap
 
-- **Source preview live:** `JustFixIt-AI/justfixit-jfx` is published as an
-  Apache-2.0 curated snapshot (community catalog fixtures policy in
-  [CATALOG_LICENSE_POLICY.md](CATALOG_LICENSE_POLICY.md)) with fork-safe public
-  CI, automated secret scanning, private-reference checks, and CycloneDX SBOM /
-  third-party notices.
-- **Release tags:** `v0.2.0-preview` is the current preview tag. Check out that
-  tag or build from `main`.
+- **Canonical open-source repository:** `JustFixIt-AI/justfixit-jfx` is the
+  canonical, public-first Apache-2.0 repository for the JFX toolkit (community
+  catalog fixtures policy in [CATALOG_LICENSE_POLICY.md](CATALOG_LICENSE_POLICY.md)),
+  with governance in [GOVERNANCE.md](../../GOVERNANCE.md), maintainers in
+  [MAINTAINERS.md](../../MAINTAINERS.md), fork-safe public CI, automated secret
+  scanning, dependency review, and CycloneDX SBOM / third-party notices.
+- **Release tags & provenance:** Tagged releases (`v*`) are built and attested
+  via [`.github/workflows/release.yml`](../../.github/workflows/release.yml),
+  publishing a release tarball, `SHA256SUMS.txt`, and build provenance
+  attestations. Recent preview tags include `v0.3.0-preview` and
+  `v0.2.0-preview`.
 - **Security note — do not use `v0.1.0`.** The `v0.1.0` tags still exist and
-  carry unsafe defaults that are fixed in `v0.2.0-preview`:
+  carry unsafe defaults that are fixed in `v0.2.0-preview` and later:
   - `justfixit-jfx` `v0.1.0`: the JFX CLI executed packages by default and did
     not verify signatures.
   - `justfixit-mcp` `v0.1.0`: the Streamable HTTP transport had no inbound
@@ -57,5 +61,6 @@ Node 26.8, standalone pnpm 10.34.5; Linux x86_64 verified in CI):
 | `@justfixit/ai-providers` | Vitest suite (`OssFallbackRouter`, JFX-only output guard, SSRF protection, circuit breakers, `local_only` mode) | macOS arm64, Linux x86_64 CI |
 | `@justfixit/shared-types` | Strict TypeScript compilation (`tsc`) | macOS arm64, Linux x86_64 CI |
 
-Package versions in this repository are `0.2.0-preview`. The packages are not
-published to npm; install and run from source per [SETUP.md](SETUP.md).
+Package manifests in this repository are currently at `0.2.0-preview` and are
+not published to npm; install from source per [SETUP.md](SETUP.md) or download
+tagged release tarballs from GitHub Releases.

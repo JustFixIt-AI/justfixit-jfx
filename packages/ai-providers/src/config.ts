@@ -33,8 +33,8 @@ const routerConfigSchema = z.object({
   circuit_breaker_threshold: z.number().min(1).default(3),
   circuit_breaker_cooldown_ms: z.number().min(1000).default(300_000),
   max_retries: z.number().min(0).default(2),
-  budget: budgetConfigSchema.default({}),
-  rate_limit: rateLimitConfigSchema.default({}),
+  budget: budgetConfigSchema.prefault({}),
+  rate_limit: rateLimitConfigSchema.prefault({}),
 });
 
 export type RouterConfig = z.infer<typeof routerConfigSchema>;
