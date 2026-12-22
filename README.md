@@ -1,10 +1,34 @@
-# JFX toolkit (`justfixit-jfx`)
+<div align="center">
+
+<h1>JustFixIt JFX Toolkit</h1>
+
+<p><em>Zero-shell, cryptographically signed declarative computer repair language — 52 typed operations.</em></p>
+
+<p>
+  <a href="https://github.com/JustFixIt-AI/justfixit-jfx/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JustFixIt-AI/justfixit-jfx/ci.yml?branch=main&amp;style=flat-square&amp;label=CI" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="LICENSE-CC-BY-SA-4.0"><img src="https://img.shields.io/badge/Catalog_Data-CC_BY--SA_4.0-lightgrey.svg?style=flat-square" alt="Catalog Data: CC-BY-SA-4.0" /></a>
+  <a href="https://github.com/JustFixIt-AI/justfixit-jfx/releases"><img src="https://img.shields.io/badge/Release-v0.3.0--preview-orange.svg?style=flat-square" alt="Release v0.3.0-preview" /></a>
+  <a href="#operations"><img src="https://img.shields.io/badge/Vocabulary-52_Typed_Ops-success.svg?style=flat-square" alt="52 Typed Operations" /></a>
+  <a href="#signing-and-trust-model"><img src="https://img.shields.io/badge/Signatures-Ed25519_%2B_ML--DSA--87_PQC_v2-blueviolet.svg?style=flat-square" alt="Ed25519 + ML-DSA-87 PQC v2" /></a>
+</p>
+
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#writing-and-submitting-a-jfx-fix">Write a Fix</a> ·
+  <a href="#signing-and-trust-model">Validate &amp; Sign</a> ·
+  <a href="#what-justfixit-is">Architecture</a> ·
+  <a href="#contributing">Submit a PR</a> ·
+  <a href="#published-licenses-and-governance">Licenses</a>
+</p>
+
+</div>
 
 **JFX** is the JSON format JustFixIt uses to describe a computer fix: a short,
 reviewable list of operations taken from a fixed vocabulary, plus how to tell
-whether the fix applies, how to undo it and how to prove it worked. This
-repository holds the TypeScript tools for **writing, validating, previewing
-and signing** JFX packages.
+whether the fix applies, how to undo it, and how to prove it worked. This
+repository holds the TypeScript tools for **writing, converting, validating,
+previewing, and signing** JFX packages.
 
 > **Status: canonical open-source repository.** `JustFixIt-AI/justfixit-jfx`
 > is the canonical, public-first open-source repository for the JFX toolkit.
@@ -19,18 +43,19 @@ and signing** JFX packages.
 > against a trusted key (`--trusted-key <hex|path>`,
 > `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, or bundled
 > `config/trust/jfx-production-public-key.hex` — never the test dev key by
-> default), and interactive TTY confirmation typing `"yes"`. Only run
-> `--execute` on a disposable machine or VM.
+> default), a verified pre-execution system snapshot, and interactive TTY
+> confirmation typing `"yes"`. Only run `--execute` on a disposable machine or VM.
 
 ## Contents
 
+- [Quick start](#quick-start)
+- [3-minute walkthrough: write, validate, and submit a JFX fix package](#3-minute-walkthrough-write-validate-and-submit-a-jfx-fix-package)
 - [What JustFixIt is](#what-justfixit-is)
 - [How to download and use](#how-to-download-and-use)
 - [How you can help](#how-you-can-help)
 - [What this repository is](#what-this-repository-is)
 - [Who it is for](#who-it-is-for)
 - [Status and known gaps](#status-and-known-gaps)
-- [Quick start](#quick-start)
 - [Requirements per OS](#requirements-per-os)
 - [Repository layout](#repository-layout)
 - [Build and test](#build-and-test)
@@ -43,7 +68,76 @@ and signing** JFX packages.
 - [Security reporting](#security-reporting)
 - [Which licenses you submit under](#which-licenses-you-submit-under)
 - [Open source](#open-source)
+- [Published licenses and governance](#published-licenses-and-governance)
 - [License](#license)
+
+## Quick start
+
+**30-second quick start** — clone, build, and preview a JFX package **100%
+offline** with **zero changes** to your computer (requires **Node.js 22–26**,
+Node 24 LTS recommended, and standalone **pnpm 10.34.5+**):
+
+```sh
+git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
+cd justfixit-jfx
+pnpm install --frozen-lockfile
+pnpm build                            # shared-types → ai-providers → signing → jfx-lang
+pnpm --filter @justfixit/jfx-lang cli --dry-run ../../docs/public/examples/preview.jfx.json
+```
+
+Expected: a header with `Mode: DRY RUN` and one step, `GET_OS_VERSION`,
+translated into the command for your OS. Nothing is executed.
+
+No keys, accounts, or paid services are needed to build, test, or preview.
+
+## 3-minute walkthrough: write, validate, and submit a JFX fix package
+
+Go from a fresh clone to a validated, DCO-signed pull request containing an
+unsigned JFX fix package:
+
+```sh
+# 1. Clone and build (skip if you already ran the Quick Start above)
+git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
+cd justfixit-jfx
+pnpm install --frozen-lockfile
+pnpm build
+
+# 2. Create a branch and copy the minimal starter template
+git checkout -b fix/my-wifi-reset
+cp docs/public/examples/preview.jfx.json my-fix.jfx.json
+
+# 3. Edit my-fix.jfx.json:
+#    - Set a unique reverse-DNS "package_id" (e.g. "org.example.wifi-reset")
+#    - Update "version", "metadata", "diagnostics", "execution.steps",
+#      "rollback.steps", and "verification.success_criteria"
+#    - Add "provenance": { "generated_by": "human" }
+#    - Leave "signatures" with ONLY "content_hash" (NO fake signatures!)
+
+# 4. Recompute RFC 8785 signatures.content_hash and paste it into my-fix.jfx.json
+pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm --input-type=module -e \
+  "import {computeContentHash} from './src/signature-contract.ts'; import {readFileSync} from 'node:fs'; console.log(computeContentHash(JSON.parse(readFileSync(process.argv[1],'utf8'))))" \
+  "$PWD/my-fix.jfx.json"
+
+# 5. Validate schema, 52-op vocabulary, content hash, and preview the OS plan (zero changes)
+pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"
+
+# 6. Run the bundled example checker and test suite to confirm everything stays green
+pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
+pnpm test
+
+# 7. Commit with DCO sign-off (unsigned package: content_hash only) and push your PR branch
+git add my-fix.jfx.json
+git commit -s -m "feat(jfx): add org.example.wifi-reset fix package"
+git push -u origin fix/my-wifi-reset
+```
+
+Open a pull request against `JustFixIt-AI/justfixit-jfx` `main` describing the
+symptom it fixes, the platforms you previewed, and how `rollback.steps` restores
+the previous state. Maintainers review, test on real machines, and co-sign
+accepted catalog packages with the official key. See
+[Writing and submitting a JFX fix](#writing-and-submitting-a-jfx-fix) for
+converting PowerShell/Bash scripts (`jfx convert`), AI-assisted drafting, and
+local developer signing.
 
 ## What JustFixIt is
 
@@ -118,10 +212,10 @@ Four TypeScript packages and the fixtures they are tested against:
   and `justfix` default to dry-run (`--dry-run` is implicit), verify declared
   `signatures.content_hash` in dry-run (exiting non-zero on mismatch), and
   require `--execute`, schema/step validation, cryptographic signature
-  verification (never falling back to `fixtures/dev-trusted-pubkey.hex`), and
-  explicit interactive TTY confirmation (`"yes"`) before printing `Mode: REAL`
-  or invoking any executor. `--auto-approve` and default-yes `[Y/n]` are not
-  supported.
+  verification (never falling back to `fixtures/dev-trusted-pubkey.hex`), a
+  verified pre-execution snapshot, and explicit interactive TTY confirmation
+  (`"yes"`) before printing `Mode: REAL` or invoking any executor.
+  `--auto-approve` and default-yes `[Y/n]` are not supported.
 - The bundled example checker (`docs/public/examples/check-jfx-example.mjs`)
   validates structure, content hash, all three OS plans, and in-memory signing
   with the optional `certificate` field omitted, printing `PASS` across all
@@ -142,21 +236,6 @@ Four TypeScript packages and the fixtures they are tested against:
   publishable, and `@justfixit/ai-providers` is `private`, **but no package is
   published to npm yet**. Build and run from source.
 
-## Quick start
-
-```sh
-git clone https://github.com/JustFixIt-AI/justfixit-jfx.git
-cd justfixit-jfx
-pnpm install --frozen-lockfile
-pnpm build                            # shared-types → ai-providers → signing → jfx-lang
-pnpm --filter @justfixit/jfx-lang cli ../../docs/public/examples/preview.jfx.json
-```
-
-Expected: a header with `Mode: DRY RUN` and one step, `GET_OS_VERSION`,
-translated into the command for your OS. Nothing is executed.
-
-No keys, accounts or paid services are needed to build, test or preview.
-
 ## Requirements per OS
 
 | | macOS | Linux | Windows |
@@ -176,7 +255,8 @@ You do not need Rust, CMake or protoc for this repository.
 ```text
 justfixit-jfx/
 ├── README.md, CONTRIBUTING.md, GOVERNANCE.md, MAINTAINERS.md
-├── LICENSE, NOTICE, TRADEMARKS.md     Apache-2.0, attribution, brand rules
+├── CODE_OF_CONDUCT.md, SECURITY.md
+├── LICENSE, LICENSE-CC-BY-SA-4.0, NOTICE, TRADEMARKS.md
 ├── THIRD_PARTY_NOTICES.md, sbom.cdx.json   dependency licenses, CycloneDX SBOM
 ├── EXPORT_MANIFEST.json               initial export provenance manifest
 ├── package.json, pnpm-workspace.yaml, pnpm-lock.yaml, tsconfig.base.json
@@ -188,6 +268,7 @@ justfixit-jfx/
 │   ├── ARCHITECTURE.md                how the toolkit is put together
 │   └── public/                        project-wide guides (shared by all repos)
 │       ├── DEVELOP_JFX.md             step-by-step authoring walkthrough
+│       ├── CATALOG_LICENSE_POLICY.md  CC BY-SA 4.0 catalog policy
 │       ├── SETUP.md, INSTALL.md, USER_GUIDE.md, RELEASE_STATUS.md, CONTRIBUTING.md, README.md
 │       └── examples/
 │           ├── preview.jfx.json       minimal read-only package
@@ -212,6 +293,7 @@ justfixit-jfx/
     │   │   ├── dry-run.ts             plan without executing
     │   │   ├── interpreter.ts         step runner: on_fail, rollback, IF/END_IF, $vars
     │   │   ├── executor.ts            real executor (execFile, executable allowlist, sudo)
+    │   │   ├── snapshot.ts            pre-execution system snapshot & restore
     │   │   ├── signature-contract.ts  content hash + Ed25519 sign/verify
     │   │   ├── signature.ts           re-exports + content-hash-only check
     │   │   ├── fixture-catalog.ts     loads fixtures/packages for `justfix`
@@ -275,14 +357,14 @@ pnpm --filter @justfixit/jfx-lang cli verify /tmp/preview.signed.json \
 pnpm --filter @justfixit/jfx-lang justfix "dns is slow"
 
 # Real execution (disposable machine/VM only): requires --execute, valid signature under
-# --trusted-key / JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX / production key, and TTY "yes" confirmation
+# --trusted-key / JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX / production key, snapshot, and TTY "yes" confirmation
 pnpm --filter @justfixit/jfx-lang cli --execute \
   --trusted-key /tmp/jfx-dev-keys/jfx-dev-public.hex \
   /tmp/preview.signed.json
 ```
 
-`pnpm --filter` runs inside the package directory, which is why paths start
-with `../../`.
+`pnpm --filter` runs inside the package directory, which is why relative paths
+start with `../../`.
 
 ## Configuration (environment variables)
 
@@ -360,7 +442,7 @@ Optional: `provenance`.
 | `execution.pre_flight` (optional) and `execution.steps` | Numbered steps. Each has `op`, `on_fail` and optionally `timeout_seconds` (interpreter default 300 s). |
 | `rollback.steps` | Steps that undo the change. |
 | `verification.success_criteria` | Checks that prove the fix worked. |
-| `signatures` | `content_hash` and, for official packages, a `platform` or `vendor` Ed25519 signature. |
+| `signatures` | `content_hash` and, for official packages, a `platform` or `vendor` Ed25519 (or Hybrid PQC v2) signature. |
 | `provenance.generated_by` | `"human"` for community packages. The other enum value marks packages produced by the maintainers' internal pipeline and is metadata only. |
 
 ### Operations
@@ -459,7 +541,7 @@ run steps 4–8 below.
    ```
    Paste the returned `sha256:...` value into `signatures.content_hash`.
 5. **Validate and preview** (dry-run is the default and also verifies `signatures.content_hash`):
-   `pnpm --filter @justfixit/jfx-lang cli "$PWD/my-fix.jfx.json"`.
+   `pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"`.
    Fix every validation error and inspect the translated commands for your OS.
    For other OSes call `dryRunPackage(pkg, "windows" | "macos" | "linux")`.
 6. **Sign and verify locally with your own developer key** (cross-platform pure
@@ -503,11 +585,16 @@ Rust runtime implements the same contract and both are checked against
    and compare the hash, then verify the `platform` signature (or, if absent,
    `vendor`) under the **trusted** key. Never trust a key the package names.
 
+**Hybrid PQC v2 (`ML-DSA-87 + ECDSA P-384`):** `@justfixit/signing` and
+`jfx` (`cli.ts` / `justfix.ts`) also support post-quantum hybrid v2 signature
+verification with domain separation and anti-downgrade guards alongside
+Ed25519 v1.
+
 **Which key is trusted** is decided by whoever runs the package:
 
 | Where | Trusted key |
 | --- | --- |
-| `jfx` (`cli.ts`) and `justfix` (`justfix.ts`) | `--trusted-key <hex\|path>` (.hex, SPKI .pem, or Hybrid v2 .json), else `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, else bundled `config/trust/jfx-production-public-key.hex`. **Never** falls back to `fixtures/dev-trusted-pubkey.hex`. Both default to dry-run and require `--execute` + interactive TTY `"yes"` confirmation to run. |
+| `jfx` (`cli.ts`) and `justfix` (`justfix.ts`) | `--trusted-key <hex\|path>` (.hex, SPKI .pem, or Hybrid v2 .json), else `JUSTFIXIT_TRUSTED_PUBLIC_KEY_HEX`, else bundled `config/trust/jfx-production-public-key.hex`. **Never** falls back to `fixtures/dev-trusted-pubkey.hex`. Both default to dry-run and require `--execute` + pre-execution snapshot + interactive TTY `"yes"` confirmation to run. |
 | Local agent (`justfixit-agent`) | Compiled in at build time: `JUSTFIXIT_BUILD_TRUSTED_KEY`, `JUSTFIXIT_BUILD_TRUSTED_KEY_FILE`, else `config/trust/jfx-production-public-key.hex`. Release builds refuse the demo key. |
 
 The official private key is held only by the maintainers and is never in this
@@ -551,13 +638,16 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md),
 (new operations, schema fields) must land in the TypeScript toolkit, all three
 platform translators and the Rust runtime in `justfixit-agent` together.
 
+Every commit must carry a
+[Developer Certificate of Origin (DCO 1.1)](https://developercertificate.org/)
+`Signed-off-by:` trailer (`git commit -s`). **No CLA is required.**
+
 ## Security reporting
 
 Please do **not** open a public GitHub issue for a security vulnerability (for
 example, a way to make a package pass verification, escape the operation
-vocabulary, or reach a denied path). Follow
-[SECURITY.md](https://github.com/JustFixIt-AI/.github/blob/main/SECURITY.md):
-use GitHub's Private Vulnerability Reporting (**Security** tab → **Report a
+vocabulary, or reach a denied path). Follow [SECURITY.md](SECURITY.md): use
+GitHub's Private Vulnerability Reporting (**Security** tab → **Report a
 vulnerability**) or email `security@justfixit.ai`.
 
 ## Which licenses you submit under
@@ -570,7 +660,7 @@ Every pull request must include a
 | What you contribute | License you submit under | Notes |
 | --- | --- | --- |
 | JFX toolkit source code (`packages/*`), schema, docs, and unit test fixtures | **Apache License 2.0** | See [LICENSE](LICENSE) and [NOTICE](NOTICE). |
-| Community JFX fix packages submitted for the curated fix catalog | **CC BY-SA 4.0** | Submit unsigned (`content_hash` only); maintainers review, test, and sign with the official Ed25519 key. |
+| Community JFX fix packages submitted for the curated fix catalog | **CC BY-SA 4.0** | Submit unsigned (`content_hash` only); see [LICENSE-CC-BY-SA-4.0](LICENSE-CC-BY-SA-4.0) and [CATALOG_LICENSE_POLICY.md](docs/public/CATALOG_LICENSE_POLICY.md). |
 | Brand names, logos, and mascot artwork | **Reserved** ([TRADEMARKS.md](TRADEMARKS.md)) | Not licensed under Apache-2.0; forks must replace brand assets. |
 
 ## Open source
@@ -585,13 +675,29 @@ Every pull request must include a
 | Test fixtures | `fixtures` | Apache-2.0 (test data) |
 | Guides and examples | `docs` | Apache-2.0 |
 
+## Published licenses and governance
+
+| Document / Resource | Purpose |
+| --- | --- |
+| [LICENSE](LICENSE) | Apache License 2.0 — source code, schemas, docs, and `fixtures/` test data |
+| [LICENSE-CC-BY-SA-4.0](LICENSE-CC-BY-SA-4.0) | Creative Commons Attribution-ShareAlike 4.0 — curated JFX fix catalog data |
+| [NOTICE](NOTICE) | Attribution notices for Apache-2.0 distributions |
+| [TRADEMARKS.md](TRADEMARKS.md) | Brand names, logos, and mascot trademark policy |
+| [GOVERNANCE.md](GOVERNANCE.md) | Project scope, review workflow, DCO, and release supply-chain rules |
+| [MAINTAINERS.md](MAINTAINERS.md) | Active repository maintainers and ownership |
+| [SECURITY.md](SECURITY.md) | Private vulnerability reporting, SLA, and in-scope security boundaries |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community participation standards |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) / [sbom.cdx.json](sbom.cdx.json) | Third-party dependency licenses and CycloneDX SBOM |
+| [justfixit.ai/support](https://justfixit.ai/support) | Support channels and help resources |
+| [legal.justfixit.ai](https://legal.justfixit.ai) | Published Terms of Service, Privacy Policy, and Legal FAQ |
+
 ## License
 
 - **Code:** Apache License 2.0 — [LICENSE](LICENSE), [NOTICE](NOTICE).
   Copyright 2026 JustFixIt.AI LLC.
 - **Fix catalog:** the official, signed JFX fix catalog is published
-  separately under **CC BY-SA 4.0**. Packages under `fixtures/` in this
-  repository are Apache-2.0 test data.
+  separately under **CC BY-SA 4.0** ([LICENSE-CC-BY-SA-4.0](LICENSE-CC-BY-SA-4.0)).
+  Packages under `fixtures/` in this repository are Apache-2.0 test data.
 - **Brand:** the JustFixIt name, logo and mascot are reserved; see
   [TRADEMARKS.md](TRADEMARKS.md).
 - **Third-party dependencies** keep their own licenses:
