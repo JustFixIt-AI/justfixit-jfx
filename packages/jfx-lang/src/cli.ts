@@ -86,6 +86,16 @@ import {
   type ScriptLanguage,
 } from "./converter.js";
 import {
+  buildDraftPrompts,
+  createByoLlmCompleter,
+  draftJfxWithLlm,
+  DEFAULT_DRAFT_MAX_RETRIES,
+  DEFAULT_DRAFT_TIMEOUT_MS,
+  DEFAULT_PROVIDER_ENDPOINTS,
+  DEFAULT_PROVIDER_MODELS,
+  type DraftProvider,
+} from "./draft.js";
+import {
   createPreExecutionSnapshot,
   restorePreExecutionSnapshot,
   type PreExecutionSnapshot,
@@ -172,6 +182,7 @@ function printUsage(write: (line: string) => void): void {
   write("  jfx sign <pkg.json> (--private-key <path> | --gen-key [--dev-skip-rust]) [--rust-bin <path>] [--out <path>] [--signer <name>]");
   write("  jfx verify <pkg.json> [--trusted-key <hex|path>]");
   write("  jfx convert <script.ps1|script.sh> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--id <id>] [--name <title>] [--out <pkg.json>] [--strict]");
+  write("  jfx draft --symptom <text> [--platform windows|macos|linux] [--provider ollama|openai|anthropic|gemini] [--model <name>] [--out <file> | --out-dir <dir>] [--print-prompt]");
   write("  jfx restore <snapshot-dir> [--dry-run] [--execute]");
   write("");
   write("Default mode is dry-run (no changes made). Real execution requires --execute,");
@@ -1533,6 +1544,255 @@ function runConvertSubcommand(
   return 0;
 }
 
+// ── Subcommand: draft (BYO-LLM / OSS-2) ──────────────────────────
+
+function isSymlinkPath(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+async function runDraftSubcommand(
+  argv: readonly string[],
+  detectedPlatform: DryRunPlatform,
+  env: NodeJS.ProcessEnv,
+  stdout: (line: string) => void,
+  stderr: (line: string) => void,
+): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    stdout("Usage:");
+    stdout("  jfx draft --symptom <text> [options]");
+    stdout("");
+    stdout("Options:");
+    stdout("  --symptom <text>         Problem description to draft a JFX 1.0 fix for");
+    stdout("  --symptom-file <path>    Read symptom description from a UTF-8 file");
+    stdout("  --platform <os>          Target OS (windows|macos|linux; comma-separated or repeatable)");
+    stdout("  --id <package_id>        Pin reverse-DNS package_id (e.g. com.community.dns-flush)");
+    stdout("  --version <semver>       Pin version (default: 1.0.0)");
+    stdout("  --provider <name>        ollama | openai | anthropic | gemini (default: ollama)");
+    stdout("  --model <name>           Model override (default depends on provider)");
+    stdout("  --endpoint <url>         Custom endpoint (HTTPS remote; HTTP loopback only)");
+    stdout("  --api-key-env <VAR>      Environment variable holding provider API key");
+    stdout("  --max-retries <0..5>     Self-repair retries on validation error (default: 2)");
+    stdout("  --timeout-ms <ms>        HTTP request timeout (default: 120000)");
+    stdout("  --out <file>             Write unsigned draft JSON to exact file path");
+    stdout("  --out-dir <dir>          Write to <dir>/<package_id>/<version>.jfx");
+    stdout("  --print-prompt           Print system + user prompts with zero network calls");
+    stdout("  --json                   Emit machine-readable result JSON");
+    return 0;
+  }
+
+  let symptom = "";
+  let symptomFile = "";
+  const platforms: DryRunPlatform[] = [];
+  let packageId: string | undefined;
+  let version = "1.0.0";
+  let provider: DraftProvider = "ollama";
+  let model: string | undefined;
+  let endpoint: string | undefined;
+  let apiKeyEnv: string | undefined;
+  let maxRetries = DEFAULT_DRAFT_MAX_RETRIES;
+  let timeoutMs = DEFAULT_DRAFT_TIMEOUT_MS;
+  let outFile: string | undefined;
+  let outDir: string | undefined;
+  let printPrompt = false;
+  let jsonMode = false;
+
+  const validProviders = new Set<DraftProvider>(["ollama", "openai", "anthropic", "gemini"]);
+  const validPlatforms = new Set<DryRunPlatform>(["windows", "macos", "linux"]);
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => {
+      const v = argv[i + 1];
+      if (v === undefined) throw new Error(`Flag ${arg} requires a value.`);
+      i += 1;
+      return v;
+    };
+    try {
+      if (arg === "--symptom") symptom = next();
+      else if (arg === "--symptom-file") symptomFile = next();
+      else if (arg === "--platform") {
+        for (const piece of next().split(",")) {
+          const clean = piece.trim().toLowerCase() as DryRunPlatform;
+          if (!validPlatforms.has(clean)) {
+            throw new Error(`Invalid --platform "${piece}" (expected windows, macos, or linux).`);
+          }
+          if (!platforms.includes(clean)) platforms.push(clean);
+        }
+      } else if (arg === "--id") packageId = next();
+      else if (arg === "--version") version = next();
+      else if (arg === "--provider") {
+        const p = next().trim().toLowerCase() as DraftProvider;
+        if (!validProviders.has(p)) {
+          throw new Error(`Invalid --provider "${p}" (expected ollama, openai, anthropic, or gemini).`);
+        }
+        provider = p;
+      } else if (arg === "--model") model = next();
+      else if (arg === "--endpoint") endpoint = next();
+      else if (arg === "--api-key-env") apiKeyEnv = next();
+      else if (arg === "--max-retries") {
+        const n = Number.parseInt(next(), 10);
+        if (!Number.isInteger(n) || n < 0 || n > 5) {
+          throw new Error("--max-retries must be an integer between 0 and 5.");
+        }
+        maxRetries = n;
+      } else if (arg === "--timeout-ms") {
+        const n = Number.parseInt(next(), 10);
+        if (!Number.isInteger(n) || n < 1000) {
+          throw new Error("--timeout-ms must be an integer >= 1000.");
+        }
+        timeoutMs = n;
+      } else if (arg === "--out") outFile = next();
+      else if (arg === "--out-dir") outDir = next();
+      else if (arg === "--print-prompt") printPrompt = true;
+      else if (arg === "--json") jsonMode = true;
+      else throw new Error(`Unknown flag for draft: ${arg}`);
+    } catch (err) {
+      stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+  }
+
+  if (outFile && outDir) {
+    stderr("Error: specify either --out or --out-dir, not both.");
+    return 1;
+  }
+
+  if (symptomFile) {
+    if (isSymlinkPath(symptomFile)) {
+      stderr(`Error: refusing to read symlink --symptom-file: ${symptomFile}`);
+      return 1;
+    }
+    try {
+      symptom = readFileSync(symptomFile, "utf8").trim();
+    } catch (err) {
+      stderr(`Error reading --symptom-file: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+  }
+
+  if (!symptom.trim()) {
+    stderr("Error: missing required --symptom <text> (or --symptom-file <path>).");
+    return 1;
+  }
+
+  const targetPlatforms: DryRunPlatform[] = platforms.length > 0 ? platforms : [detectedPlatform];
+
+  // Zero-network prompt output for pasting into any chat UI or local frontend.
+  if (printPrompt) {
+    const prompts = buildDraftPrompts({
+      symptom,
+      platforms: targetPlatforms,
+      packageId,
+      version,
+    });
+    if (jsonMode) {
+      stdout(JSON.stringify(prompts, null, 2));
+    } else {
+      stdout("=== SYSTEM PROMPT ===");
+      stdout(prompts.system);
+      stdout("");
+      stdout("=== USER PROMPT ===");
+      stdout(prompts.user);
+    }
+    return 0;
+  }
+
+  // Fail closed on symlink output target BEFORE making any network call.
+  if (outFile && isSymlinkPath(outFile)) {
+    stderr(`Error: refusing to write to symlink --out target: ${outFile}`);
+    return 1;
+  }
+  if (outDir && isSymlinkPath(outDir)) {
+    stderr(`Error: refusing to write into symlink --out-dir: ${outDir}`);
+    return 1;
+  }
+
+  const resolvedModel = model?.trim() || DEFAULT_PROVIDER_MODELS[provider];
+  const resolvedEndpoint = endpoint?.trim() || DEFAULT_PROVIDER_ENDPOINTS[provider];
+
+  let complete;
+  try {
+    complete = createByoLlmCompleter({
+      provider,
+      model: resolvedModel,
+      endpoint: resolvedEndpoint,
+      apiKeyEnv,
+      timeoutMs,
+      env,
+    });
+  } catch (err) {
+    stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
+  const result = await draftJfxWithLlm({
+    symptom,
+    platforms: targetPlatforms,
+    packageId,
+    version,
+    modelLabel: resolvedModel,
+    maxRetries,
+    complete,
+  });
+
+  if (!result.ok || !result.package || !result.jsonText) {
+    if (jsonMode) {
+      stdout(JSON.stringify(result, null, 2));
+    } else {
+      stderr(`Draft failed after ${result.attempts} attempt(s):`);
+      for (const e of result.errors) {
+        stderr(`  - ${e}`);
+      }
+    }
+    return 1;
+  }
+
+  let writtenPath: string | undefined;
+  if (outFile) {
+    mkdirSync(dirname(resolve(outFile)), { recursive: true });
+    if (isSymlinkPath(outFile)) {
+      stderr(`Error: refusing to write to symlink --out target: ${outFile}`);
+      return 1;
+    }
+    writeFileSync(outFile, result.jsonText, "utf8");
+    writtenPath = outFile;
+  } else if (outDir) {
+    const destDir = join(resolve(outDir), result.package.package_id);
+    mkdirSync(destDir, { recursive: true });
+    const destFile = join(destDir, `${result.package.version}.jfx`);
+    if (isSymlinkPath(destFile)) {
+      stderr(`Error: refusing to write to symlink target: ${destFile}`);
+      return 1;
+    }
+    writeFileSync(destFile, result.jsonText, "utf8");
+    writtenPath = destFile;
+  }
+
+  if (jsonMode) {
+    stdout(JSON.stringify({ ...result, outputPath: writtenPath }, null, 2));
+    return 0;
+  }
+
+  if (writtenPath) {
+    stdout(`Draft validated and written (unsigned CC-BY-SA-4.0) to: ${writtenPath}`);
+    stdout(`  Attempts: ${result.attempts}`);
+    stdout(`  Platforms verified: ${result.platforms.join(", ")}`);
+    stdout(`  content_hash: ${result.package.signatures?.content_hash ?? ""}`);
+    stdout("");
+    stdout("Next steps:");
+    stdout(`  1. Review every step carefully in ${writtenPath}`);
+    stdout(`  2. Submit unsigned PR under fixtures/community/${result.package.package_id}/${result.package.version}.jfx`);
+    stdout("  3. Commit with DCO sign-off: git commit -s");
+  } else {
+    stdout(result.jsonText.trimEnd());
+  }
+  return 0;
+}
+
 // ── Subcommand: restore ──────────────────────────────────────────
 
 async function runRestoreSubcommand(
@@ -1718,6 +1978,9 @@ export async function runCli(
   }
   if (argv[0] === "convert") {
     return runConvertSubcommand(argv.slice(1), detectedPlatform, stdout, stderr);
+  }
+  if (argv[0] === "draft") {
+    return runDraftSubcommand(argv.slice(1), detectedPlatform, env, stdout, stderr);
   }
   if (argv[0] === "restore") {
     return runRestoreSubcommand(argv.slice(1), deps, stdout, stderr);

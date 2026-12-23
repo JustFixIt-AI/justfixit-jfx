@@ -176,6 +176,32 @@ export type {
   UnsupportedScriptLine,
 } from "./converter.js";
 
+// ── BYO-LLM fix-drafting CLI engine (OSS-2 / ADR-030) ──
+export {
+  buildDraftPrompts,
+  createByoLlmCompleter,
+  draftJfxWithLlm,
+  extractJsonObject,
+  validateDraftEndpointUrl,
+  DEFAULT_DRAFT_MAX_RETRIES,
+  DEFAULT_DRAFT_TIMEOUT_MS,
+  DEFAULT_PROVIDER_API_KEY_ENV,
+  DEFAULT_PROVIDER_ENDPOINTS,
+  DEFAULT_PROVIDER_MODELS,
+  MAX_DRAFT_RESPONSE_BYTES,
+  MAX_DRAFT_RETRIES,
+} from "./draft.js";
+export type {
+  ByoLlmProviderConfig,
+  DraftChatMessage,
+  DraftCompleter,
+  DraftDryRunSummary,
+  DraftJfxOptions,
+  DraftJfxResult,
+  DraftPromptRequest,
+  DraftProvider,
+} from "./draft.js";
+
 // ── Pre-execution snapshots & restore ──
 export {
   attachSnapshotSession,
