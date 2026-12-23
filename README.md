@@ -64,6 +64,7 @@ previewing, and signing** JFX packages.
 - [Writing and submitting a JFX fix](#writing-and-submitting-a-jfx-fix)
 - [Signing and trust model](#signing-and-trust-model)
 - [How it talks to the rest of JustFixIt](#how-it-talks-to-the-rest-of-justfixit)
+- [OSS Author & Volunteer Guides](#oss-author--volunteer-guides)
 - [Contributing](#contributing)
 - [Security reporting](#security-reporting)
 - [Which licenses you submit under](#which-licenses-you-submit-under)
@@ -102,31 +103,34 @@ cd justfixit-jfx
 pnpm install --frozen-lockfile
 pnpm build
 
-# 2. Create a branch and copy the minimal starter template
+# 2. Create a branch and copy the minimal starter template to the canonical path
 git checkout -b fix/my-wifi-reset
-cp docs/public/examples/preview.jfx.json my-fix.jfx.json
+mkdir -p fixtures/community/org.example.wifi-reset
+cp docs/public/examples/preview.jfx.json fixtures/community/org.example.wifi-reset/1.0.0.jfx
 
-# 3. Edit my-fix.jfx.json:
+# 3. Edit fixtures/community/org.example.wifi-reset/1.0.0.jfx:
 #    - Set a unique reverse-DNS "package_id" (e.g. "org.example.wifi-reset")
+#    - Set "metadata.license": "CC-BY-SA-4.0"
 #    - Update "version", "metadata", "diagnostics", "execution.steps",
-#      "rollback.steps", and "verification.success_criteria"
+#      "rollback.steps" (MUST be non-empty for Rust parity), and "verification.success_criteria"
 #    - Add "provenance": { "generated_by": "human" }
 #    - Leave "signatures" with ONLY "content_hash" (NO fake signatures!)
 
-# 4. Recompute RFC 8785 signatures.content_hash and paste it into my-fix.jfx.json
+# 4. Recompute RFC 8785 signatures.content_hash and paste it into the file
+PKG="fixtures/community/org.example.wifi-reset/1.0.0.jfx"
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm --input-type=module -e \
   "import {computeContentHash} from './src/signature-contract.ts'; import {readFileSync} from 'node:fs'; console.log(computeContentHash(JSON.parse(readFileSync(process.argv[1],'utf8'))))" \
-  "$PWD/my-fix.jfx.json"
+  "$PWD/$PKG"
 
-# 5. Validate schema, 52-op vocabulary, content hash, and preview the OS plan (zero changes)
-pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"
+# 5. Validate schema, 52-op vocabulary, Rust-parity rollback/license rules, content_hash, and dry-run
+node scripts/validate-community-jfx.mjs "$PWD/$PKG"
 
 # 6. Run the bundled example checker and test suite to confirm everything stays green
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
 pnpm test
 
 # 7. Commit with DCO sign-off (unsigned package: content_hash only) and push your PR branch
-git add my-fix.jfx.json
+git add "$PKG"
 git commit -s -m "feat(jfx): add org.example.wifi-reset fix package"
 git push -u origin fix/my-wifi-reset
 ```
@@ -478,21 +482,28 @@ only launches executables on an allowlist and rejects patterns such as
 
 ## Writing and submitting a JFX fix
 
-You can author a JFX package **by converting an existing PowerShell or Bash script**,
-**by hand**, or **by drafting it with any AI assistant
-(local Ollama, Claude, or ChatGPT)** and validating it deterministically with
-the JFX toolkit.
+You can author a JFX package **right in your browser (zero clone)**, **by converting a single PowerShell/Bash script or an entire folder**, **by hand**, or **with any AI assistant (local Ollama, Claude, or ChatGPT)**.
 
-### Option A: Convert a PowerShell or Bash script (`jfx convert`)
+> **Easiest path (30 seconds):** Open **[justfixit.ai/convert](https://justfixit.ai/convert)**, paste a PowerShell or Bash script, inspect the live JFX 1.0 JSON + rollback steps, and click **Submit Fix to GitHub** to open a pre-filled PR under **CC BY-SA 4.0**. Looking for a fix to submit? Grab an open [Good First Fix issue](https://github.com/JustFixIt-AI/justfixit-jfx/issues?q=is%3Aopen+label%3Afix-request).
+
+### Option A: Convert a single script (`jfx convert`) or a whole folder (`jfx import`)
 
 ```sh
+# Convert one PowerShell or Bash script
 pnpm --filter @justfixit/jfx-lang cli convert "$PWD/my-fix.ps1" \
   --platform windows \
   --id org.example.my-fix \
   --name "My Remediation Fix" \
-  --out "$PWD/my-fix.jfx.json" \
+  --out "$PWD/fixtures/community/org.example.my-fix/1.0.0.jfx" \
   --strict
+
+# Bulk-import an entire folder of .ps1 / .sh scripts into <id>/1.0.0.jfx packages
+pnpm --filter @justfixit/jfx-lang cli import "$PWD/my-scripts" \
+  --out "$PWD/jfx-pack" \
+  --prefix com.community
 ```
+
+Every pull request touching `fixtures/community/<package_id>/<version>.jfx` is automatically validated by our fork-safe [PR validation workflow](.github/workflows/community-jfx-pr.yml) (running `scripts/validate-community-jfx.mjs` with Rust-parity rollback/license/hash checks) and receives a pass/fail summary comment via [`community-jfx-pr-comment.yml`](.github/workflows/community-jfx-pr-comment.yml).
 
 `jfx convert` deterministically maps safe remediation commands (services, DNS flush,
 safe single-file operations, non-sensitive Windows registry edits, package installs/updates,
@@ -630,6 +641,19 @@ delegations, revocation). The local agent does not depend on them.
   not implemented through either adapter.
 
 Architecture details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## OSS Author & Volunteer Guides
+
+Start at the **[OSS Ecosystem Guides Hub](docs/public/OSS_ECOSYSTEM_GUIDES.md)** — every role works with **zero official JustFixIt signing keys**:
+
+| Guide | What It Covers | Status |
+| --- | --- | --- |
+| [Draft JFX 1.0 Fixes with Your Own LLM (`OSS-2`)](docs/public/BYO_LLM_FIX_DRAFTING.md) | Use Ollama, OpenAI, Anthropic, Gemini, or `--print-prompt` with `jfx draft` | PR open (`jfx#39`) |
+| [Community Catalog Taps (`OSS-4`)](docs/public/COMMUNITY_TAPS.md) | Publish Homebrew-style signed niche fix catalogs (`org.yourgroup.*`) | Phase 1 PR open (`cloud-ce#23`) |
+| [Ephemeral Sandbox PR Test Runners (`OSS-6`)](docs/public/SANDBOX_PR_RUNNERS_ROADMAP.md) | Open RFC / help-wanted 4-phase roadmap ([`cloud-ce#26`](https://github.com/JustFixIt-AI/justfixit-cloud-ce/issues/26)) | Help Wanted (RFC) |
+| [Volunteer Signed Read-Only Mirror (`OSS-1`)](docs/public/VOLUNTEER_MIRROR.md) | Zero-trust static mirror (`@justfixit/mirror-node`, ~2.4 MB disk) | PR open (`cloud-ce#21`) |
+| [Small Business Private Repair Hub (`OSS-3`)](docs/public/SMALL_BUSINESS.md) | Fleet-only hub with canary rollouts, `0600` audit logs & MDM scripts | PR open (`cloud-ce#22`) |
+| [Independent Transparency Witness (`OSS-5`)](docs/public/TRANSPARENCY_WITNESS.md) | Hash-chained equivocation/rollback/parity watchdog (`@justfixit/witness-node`) | PR open (`cloud-ce#24`) |
 
 ## Contributing
 

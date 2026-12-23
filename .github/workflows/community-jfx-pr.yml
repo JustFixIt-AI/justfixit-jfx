@@ -1,0 +1,93 @@
+name: Validate Community JFX PR
+
+on:
+  pull_request:
+    paths:
+      - 'fixtures/community/**/*.jfx'
+      - 'fixtures/community/**/*.json'
+      - 'fixtures/structured/**/*.jfx'
+
+# Fork-safe: strictly read-only permissions so external contributor PRs never 403.
+# PR commenting runs separately in community-jfx-pr-comment.yml via workflow_run.
+permissions:
+  contents: read
+
+jobs:
+  validate-jfx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Trusted tooling: the validator script, lockfile and build come from the BASE commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      # Untrusted data: the PR head is checked out into a subdirectory and only read as data.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-data
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install standalone pnpm
+        run: npm install -g pnpm@10.34.5
+
+      - name: Install dependencies (base lockfile)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build JFX validator (base sources)
+        run: pnpm --filter @justfixit/shared-types --filter @justfixit/signing --filter @justfixit/jfx-lang build
+
+      - name: Validate changed JFX packages (TS + Rust-parity rules)
+        id: validate
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git -C pr-data diff -z --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" -- ':(glob)fixtures/community/**/*.jfx' ':(glob)fixtures/community/**/*.json' ':(glob)fixtures/structured/**/*.jfx' > /tmp/changed-files.z
+          mapfile -d '' -t CHANGED < /tmp/changed-files.z
+          FILES=()
+          for f in "${CHANGED[@]}"; do
+            if ! [[ "$f" =~ ^[A-Za-z0-9._/-]{1,200}$ ]]; then
+              echo "::error::Unsupported characters in submitted path (ASCII letters, digits, . _ - / only)"
+              exit 1
+            fi
+            if [ -L "pr-data/$f" ]; then
+              echo "::error::Symlinks are not allowed in community submissions: $f"
+              exit 1
+            fi
+            FILES+=("pr-data/$f")
+          done
+
+          VALIDATOR_EXIT=0
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            node scripts/validate-community-jfx.mjs \
+              --pr-number "$PR_NUMBER" \
+              --json-report /tmp/jfx-validation-report.json
+          else
+            node scripts/validate-community-jfx.mjs \
+              --pr-number "$PR_NUMBER" \
+              --json-report /tmp/jfx-validation-report.json \
+              -- "${FILES[@]}" || VALIDATOR_EXIT=$?
+          fi
+
+          node -e 'const fs=require("node:fs"); const r=JSON.parse(fs.readFileSync("/tmp/jfx-validation-report.json","utf8")); fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.markdown + "\n");'
+          exit "$VALIDATOR_EXIT"
+
+      - name: Upload inert validation report for PR comment workflow
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jfx-validation-report
+          path: /tmp/jfx-validation-report.json
+          if-no-files-found: ignore
+          retention-days: 3
