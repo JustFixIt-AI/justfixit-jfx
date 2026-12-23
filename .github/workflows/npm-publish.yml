@@ -1,0 +1,72 @@
+name: Publish npm Packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run npm publish --dry-run without uploading'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    # Releases publish from their tag; manual dispatch only from main. Branch ancestry is re-checked below.
+    if: github.event.repository.private == false && ((github.event_name == 'release' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    environment: npm-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the published commit to be on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install standalone pnpm
+        run: npm install -g pnpm@10.34.5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and test packages
+        run: |
+          pnpm --filter @justfixit/shared-types --filter @justfixit/signing --filter @justfixit/jfx-lang build
+          pnpm --filter @justfixit/jfx-lang --filter @justfixit/signing test
+
+      - name: Publish @justfixit/shared-types, @justfixit/signing, and @justfixit/jfx-lang
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=(--access public --no-git-checks)
+          if [ "$DRY_RUN" = "true" ]; then
+            EXTRA_ARGS+=(--dry-run)
+          else
+            EXTRA_ARGS+=(--provenance)
+          fi
+          for pkg in shared-types signing jfx-lang; do
+            PKG_ARGS=("${EXTRA_ARGS[@]}")
+            TAG="$(node -p 'const v = require(`./packages/${process.argv[1]}/package.json`).version; const m = /^[^-]+-([a-zA-Z][a-zA-Z0-9-]*)/.exec(v); m ? m[1] : ""' "$pkg")"
+            if [ -n "$TAG" ]; then
+              PKG_ARGS+=(--tag "$TAG")
+            fi
+            echo "▸ Publishing packages/${pkg} (${PKG_ARGS[*]})"
+            pnpm --filter "@justfixit/${pkg}" publish "${PKG_ARGS[@]}"
+          done

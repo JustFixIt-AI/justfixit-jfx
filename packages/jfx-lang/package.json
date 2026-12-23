@@ -58,5 +58,27 @@
     "tsx": "^4.23.15",
     "typescript": "^5.7.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "description": "JFX 1.0 constrained computer-repair DSL, validator, PowerShell/Bash converter, bulk importer, and CLI",
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://justfixit.ai/convert",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx.git",
+    "directory": "packages/jfx-lang"
+  },
+  "bugs": {
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx/issues"
+  },
+  "keywords": [
+    "justfixit",
+    "jfx",
+    "powershell",
+    "bash",
+    "computer-repair",
+    "dsl",
+    "ai-safety"
+  ]
 }

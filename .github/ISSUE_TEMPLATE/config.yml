@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Convert PowerShell or Bash to JFX (Browser Tool)
+    url: https://justfixit.ai/convert
+    about: Paste a safe remediation script and open a validated catalog PR in 1 click.
+  - name: Download JustFixIt Desktop App
+    url: https://justfixit.ai/download
+    about: Free, open-source macOS, Windows, and Linux installers (no account required).

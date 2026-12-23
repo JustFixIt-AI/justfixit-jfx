@@ -245,14 +245,17 @@ then validate every field and operation deterministically with `@justfixit/jfx-l
 
    Paste the printed `sha256:...` digest into `signatures.content_hash`.
 
-3. **Validate and preview safely (dry-run default), from the `justfixit-jfx` repository root:**
+3. **Validate and preview safely (TS + Rust-parity checks), from the `justfixit-jfx` repository root:**
 
    ```bash
-   pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"
+   # Place community submissions at the canonical path:
+   # fixtures/community/<package_id>/<version>.jfx
+   node scripts/validate-community-jfx.mjs "$PWD/fixtures/community/<package_id>/<version>.jfx"
    ```
 
-   Inspect every translated step. Fix any schema, denied-path, or system-tool
-   allowlist errors until validation succeeds with zero `noop` translations.
+   Inspect every translated step. Fix any schema, non-empty `rollback.steps`,
+   `metadata.license: "CC-BY-SA-4.0"`, denied-path, or system-tool allowlist
+   errors until validation succeeds with zero `noop` translations.
 
 4. **Choose your publishing path:**
    - **Self-hosted / private fleet:** Sign your reviewed `.jfx` directory with

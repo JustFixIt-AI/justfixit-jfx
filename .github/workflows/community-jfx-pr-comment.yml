@@ -1,0 +1,113 @@
+name: Comment Community JFX PR Validation
+
+# Runs in the privileged base-repo context AFTER Validate Community JFX PR completes.
+# Treats the uploaded artifact strictly as inert JSON data — never checks out or
+# executes untrusted pull request code.
+on:
+  workflow_run:
+    workflows: ["Validate Community JFX PR"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download inert validation report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jfx-validation-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/jfx-report
+
+      - name: Post or update PR validation summary comment
+        uses: actions/github-script@ed597411d8f924eee13f98a9d61557a6f5127b89 # v8.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            const reportPath = '/tmp/jfx-report/jfx-validation-report.json';
+            if (!fs.existsSync(reportPath)) {
+              core.info('No validation report artifact found; skipping comment.');
+              return;
+            }
+            const raw = fs.readFileSync(reportPath, 'utf8');
+            if (Buffer.byteLength(raw, 'utf8') > 64 * 1024) {
+              throw new Error('Validation report artifact exceeded 64 KiB safety limit.');
+            }
+            const report = JSON.parse(raw);
+            const prNumber = Number(report.pr_number);
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              throw new Error(`Invalid pr_number in report: ${String(report.pr_number)}`);
+            }
+            // Cross-check PR number belongs to this repository and matches the workflow_run head SHA.
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            if (pr.head.sha !== context.payload.workflow_run.head_sha) {
+              core.info(`PR #${prNumber} head SHA moved; skipping stale comment.`);
+              return;
+            }
+            const marker = '<!-- justfixit-jfx-validator -->';
+            // Rebuild the comment from strictly typed fields with a fixed template; never post artifact markdown.
+            const safePath = /^[A-Za-z0-9._\/-]{1,200}$/;
+            const fence = (text) => {
+              const flat = String(text).replace(/[\r\n]+/g, ' ').slice(0, 300);
+              const longest = (flat.match(/`+/g) || ['']).reduce((m, x) => Math.max(m, x.length), 0);
+              const f = '`'.repeat(Math.max(3, longest + 1));
+              return `${f}\n${flat}\n${f}`;
+            };
+            const results = Array.isArray(report.results) ? report.results.slice(0, 50) : [];
+            const okCount = results.filter((r) => r && r.ok === true).length;
+            const failCount = results.length - okCount;
+            const lines = [
+              marker,
+              failCount === 0 && results.length > 0 ? '### ✅ JFX Package Validation Passed' : '### ❌ JFX Package Validation Failed',
+              '',
+              `Passed: **${okCount}** | Failed: **${failCount}**`,
+              '',
+            ];
+            for (const r of results) {
+              const name = r && typeof r.file === 'string' && safePath.test(r.file) ? r.file : '(unprintable path)';
+              if (r && r.ok === true) {
+                lines.push(`- ✅ \`${name}\``);
+              } else {
+                lines.push(`- ❌ \`${name}\``);
+                const errs = Array.isArray(r?.errors) ? r.errors.slice(0, 8) : [];
+                for (const e of errs) {
+                  lines.push('', fence(e));
+                }
+              }
+            }
+            lines.push('', 'Maintainers review, test on real systems, and sign accepted fixes. Convert scripts at https://justfixit.ai/convert');
+            const body = lines.join('\n').slice(0, 16 * 1024);
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+            const existing = comments.find(
+              (c) => c.user?.type === 'Bot' && typeof c.body === 'string' && c.body.startsWith(marker),
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+            }
