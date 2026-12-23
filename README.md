@@ -301,6 +301,7 @@ justfixit-jfx/
     │   │   ├── signature.ts           re-exports + content-hash-only check
     │   │   ├── fixture-catalog.ts     loads fixtures/packages for `justfix`
     │   │   ├── ai-diagnose.ts         optional AI matching of a problem to a fixture
+    │   │   ├── draft.ts               BYO-LLM fix-drafting engine (Ollama / OpenAI / Anthropic / Gemini)
     │   │   ├── converter-core.ts      browser-safe PowerShell / Bash -> JFX 1.0 converter core
     │   │   ├── converter.ts           Node converter API (validate + hash + dry-run)
     │   │   ├── config/denied-paths.ts sensitive paths no package may touch
