@@ -64,6 +64,7 @@ previewing, and signing** JFX packages.
 - [Writing and submitting a JFX fix](#writing-and-submitting-a-jfx-fix)
 - [Signing and trust model](#signing-and-trust-model)
 - [How it talks to the rest of JustFixIt](#how-it-talks-to-the-rest-of-justfixit)
+- [OSS Author & Volunteer Guides](#oss-author--volunteer-guides)
 - [Contributing](#contributing)
 - [Security reporting](#security-reporting)
 - [Which licenses you submit under](#which-licenses-you-submit-under)
@@ -629,6 +630,19 @@ delegations, revocation). The local agent does not depend on them.
   not implemented through either adapter.
 
 Architecture details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## OSS Author & Volunteer Guides
+
+Start at the **[OSS Ecosystem Guides Hub](docs/public/OSS_ECOSYSTEM_GUIDES.md)** — every role works with **zero official JustFixIt signing keys**:
+
+| Guide | What It Covers | Status |
+| --- | --- | --- |
+| [Draft JFX 1.0 Fixes with Your Own LLM (`OSS-2`)](docs/public/BYO_LLM_FIX_DRAFTING.md) | Use Ollama, OpenAI, Anthropic, Gemini, or `--print-prompt` with `jfx draft` | PR open (`jfx#39`) |
+| [Community Catalog Taps (`OSS-4`)](docs/public/COMMUNITY_TAPS.md) | Publish Homebrew-style signed niche fix catalogs (`org.yourgroup.*`) | Phase 1 PR open (`cloud-ce#23`) |
+| [Ephemeral Sandbox PR Test Runners (`OSS-6`)](docs/public/SANDBOX_PR_RUNNERS_ROADMAP.md) | Open RFC / help-wanted 4-phase roadmap ([`cloud-ce#26`](https://github.com/JustFixIt-AI/justfixit-cloud-ce/issues/26)) | Help Wanted (RFC) |
+| [Volunteer Signed Read-Only Mirror (`OSS-1`)](docs/public/VOLUNTEER_MIRROR.md) | Zero-trust static mirror (`@justfixit/mirror-node`, ~2.4 MB disk) | PR open (`cloud-ce#21`) |
+| [Small Business Private Repair Hub (`OSS-3`)](docs/public/SMALL_BUSINESS.md) | Fleet-only hub with canary rollouts, `0600` audit logs & MDM scripts | PR open (`cloud-ce#22`) |
+| [Independent Transparency Witness (`OSS-5`)](docs/public/TRANSPARENCY_WITNESS.md) | Hash-chained equivocation/rollback/parity watchdog (`@justfixit/witness-node`) | PR open (`cloud-ce#24`) |
 
 ## Contributing
 
