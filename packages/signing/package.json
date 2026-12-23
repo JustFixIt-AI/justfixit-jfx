@@ -2,18 +2,6 @@
   "name": "@justfixit/signing",
   "version": "0.2.0-preview",
   "private": false,
-  "publishConfig": {
-    "access": "public"
-  },
-  "homepage": "https://justfixit.ai",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/JustFixIt-AI/justfixit-jfx.git",
-    "directory": "packages/signing"
-  },
-  "bugs": {
-    "url": "https://github.com/JustFixIt-AI/justfixit-jfx/issues"
-  },
   "type": "module",
   "description": "Sigstore-based package signing and verification for justfixit.AI",
   "main": "dist/index.js",
@@ -29,7 +17,7 @@
   "dependencies": {
     "@justfixit/shared-types": "workspace:*",
     "sigstore": "^5.0.1",
-    "tuf-js": "^3.0.0",
+    "tuf-js": "^6.0.3",
     "@google-cloud/kms": "^6.3.0"
   },
   "devDependencies": {
@@ -46,5 +34,17 @@
     "fulcio",
     "tuf"
   ],
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://justfixit.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx.git",
+    "directory": "packages/signing"
+  },
+  "bugs": {
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx/issues"
+  }
 }
