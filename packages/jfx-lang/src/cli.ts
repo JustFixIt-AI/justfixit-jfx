@@ -1921,8 +1921,9 @@ function runImportSubcommand(
       }
     }
     stdout("");
-    stdout("Next step: submit unsigned packages (.jfx with content_hash) under CC BY-SA 4.0 to");
+    stdout("Next step: submit unsigned packages at fixtures/community/<package_id>/<version>.jfx under CC BY-SA 4.0 to");
     stdout("  https://github.com/JustFixIt-AI/justfixit-jfx/tree/main/fixtures/community");
+    stdout("Validate first with: node scripts/validate-community-jfx.mjs fixtures/community/<package_id>/<version>.jfx");
     stdout("or convert single scripts in the browser at https://justfixit.ai/convert");
   }
 

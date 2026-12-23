@@ -102,31 +102,34 @@ cd justfixit-jfx
 pnpm install --frozen-lockfile
 pnpm build
 
-# 2. Create a branch and copy the minimal starter template
+# 2. Create a branch and copy the minimal starter template to the canonical path
 git checkout -b fix/my-wifi-reset
-cp docs/public/examples/preview.jfx.json my-fix.jfx.json
+mkdir -p fixtures/community/org.example.wifi-reset
+cp docs/public/examples/preview.jfx.json fixtures/community/org.example.wifi-reset/1.0.0.jfx
 
-# 3. Edit my-fix.jfx.json:
+# 3. Edit fixtures/community/org.example.wifi-reset/1.0.0.jfx:
 #    - Set a unique reverse-DNS "package_id" (e.g. "org.example.wifi-reset")
+#    - Set "metadata.license": "CC-BY-SA-4.0"
 #    - Update "version", "metadata", "diagnostics", "execution.steps",
-#      "rollback.steps", and "verification.success_criteria"
+#      "rollback.steps" (MUST be non-empty for Rust parity), and "verification.success_criteria"
 #    - Add "provenance": { "generated_by": "human" }
 #    - Leave "signatures" with ONLY "content_hash" (NO fake signatures!)
 
-# 4. Recompute RFC 8785 signatures.content_hash and paste it into my-fix.jfx.json
+# 4. Recompute RFC 8785 signatures.content_hash and paste it into the file
+PKG="fixtures/community/org.example.wifi-reset/1.0.0.jfx"
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm --input-type=module -e \
   "import {computeContentHash} from './src/signature-contract.ts'; import {readFileSync} from 'node:fs'; console.log(computeContentHash(JSON.parse(readFileSync(process.argv[1],'utf8'))))" \
-  "$PWD/my-fix.jfx.json"
+  "$PWD/$PKG"
 
-# 5. Validate schema, 52-op vocabulary, content hash, and preview the OS plan (zero changes)
-pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"
+# 5. Validate schema, 52-op vocabulary, Rust-parity rollback/license rules, content_hash, and dry-run
+node scripts/validate-community-jfx.mjs "$PWD/$PKG"
 
 # 6. Run the bundled example checker and test suite to confirm everything stays green
 pnpm --filter @justfixit/jfx-lang exec node --import tsx/esm ../../docs/public/examples/check-jfx-example.mjs --dry-run
 pnpm test
 
 # 7. Commit with DCO sign-off (unsigned package: content_hash only) and push your PR branch
-git add my-fix.jfx.json
+git add "$PKG"
 git commit -s -m "feat(jfx): add org.example.wifi-reset fix package"
 git push -u origin fix/my-wifi-reset
 ```
@@ -489,7 +492,7 @@ pnpm --filter @justfixit/jfx-lang cli convert "$PWD/my-fix.ps1" \
   --platform windows \
   --id org.example.my-fix \
   --name "My Remediation Fix" \
-  --out "$PWD/my-fix.jfx.json" \
+  --out "$PWD/fixtures/community/org.example.my-fix/1.0.0.jfx" \
   --strict
 
 # Bulk-import an entire folder of .ps1 / .sh scripts into <id>/1.0.0.jfx packages
@@ -498,7 +501,7 @@ pnpm --filter @justfixit/jfx-lang cli import "$PWD/my-scripts" \
   --prefix com.community
 ```
 
-Every pull request touching `fixtures/community/**/*.jfx` is automatically validated by our [PR validation workflow](.github/workflows/community-jfx-pr.yml) and receives a pass/fail summary comment right on the PR.
+Every pull request touching `fixtures/community/<package_id>/<version>.jfx` is automatically validated by our fork-safe [PR validation workflow](.github/workflows/community-jfx-pr.yml) (running `scripts/validate-community-jfx.mjs` with Rust-parity rollback/license/hash checks) and receives a pass/fail summary comment via [`community-jfx-pr-comment.yml`](.github/workflows/community-jfx-pr-comment.yml).
 
 `jfx convert` deterministically maps safe remediation commands (services, DNS flush,
 safe single-file operations, non-sensitive Windows registry edits, package installs/updates,

@@ -1,0 +1,87 @@
+name: Comment Community JFX PR Validation
+
+# Runs in the privileged base-repo context AFTER Validate Community JFX PR completes.
+# Treats the uploaded artifact strictly as inert JSON data — never checks out or
+# executes untrusted pull request code.
+on:
+  workflow_run:
+    workflows: ["Validate Community JFX PR"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download inert validation report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jfx-validation-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/jfx-report
+
+      - name: Post or update PR validation summary comment
+        uses: actions/github-script@ed597411d8f924eee13f98a9d61557a6f5127b89 # v8.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            const reportPath = '/tmp/jfx-report/jfx-validation-report.json';
+            if (!fs.existsSync(reportPath)) {
+              core.info('No validation report artifact found; skipping comment.');
+              return;
+            }
+            const raw = fs.readFileSync(reportPath, 'utf8');
+            if (Buffer.byteLength(raw, 'utf8') > 64 * 1024) {
+              throw new Error('Validation report artifact exceeded 64 KiB safety limit.');
+            }
+            const report = JSON.parse(raw);
+            const prNumber = Number(report.pr_number);
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              throw new Error(`Invalid pr_number in report: ${String(report.pr_number)}`);
+            }
+            // Cross-check PR number belongs to this repository and matches the workflow_run head SHA.
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            if (pr.head.sha !== context.payload.workflow_run.head_sha) {
+              core.info(`PR #${prNumber} head SHA moved; skipping stale comment.`);
+              return;
+            }
+            const marker = '<!-- justfixit-jfx-validator -->';
+            const body = typeof report.markdown === 'string'
+              ? report.markdown.slice(0, 16 * 1024)
+              : '';
+            if (!body.startsWith(marker)) {
+              throw new Error('Report markdown missing expected marker.');
+            }
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+            const existing = comments.find(
+              (c) => c.user?.type === 'Bot' && typeof c.body === 'string' && c.body.startsWith(marker),
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+            }

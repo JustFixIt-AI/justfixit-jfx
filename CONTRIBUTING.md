@@ -98,18 +98,20 @@ someone else's certification without their authorization.
 
 1. Start from [docs/public/examples/preview.jfx.json](docs/public/examples/preview.jfx.json)
    and follow [docs/public/DEVELOP_JFX.md](docs/public/DEVELOP_JFX.md).
-2. Use a reverse-DNS `package_id` you control (for example
-   `org.example.<name>`), set `metadata.license` to `"CC-BY-SA-4.0"` for
-   community catalog packages (see
+2. Place your package at the single canonical path
+   `fixtures/community/<package_id>/<version>.jfx` (see
+   [fixtures/community/README.md](fixtures/community/README.md)).
+3. Use a reverse-DNS `package_id` you control (for example
+   `com.community.<name>` or `org.example.<name>`), set `metadata.license` to
+   `"CC-BY-SA-4.0"` for community catalog packages (see
    [docs/public/CATALOG_LICENSE_POLICY.md](docs/public/CATALOG_LICENSE_POLICY.md)),
-   set `provenance.generated_by` to `"human"`, and fill in real `rollback` and
-   `verification` steps for anything that changes the machine.
-3. Validate and preview with `--dry-run`. The CLI previews for the OS you are
-   on; to see the plan for all three platforms in `metadata.platform`, call
-   `dryRunPackage(pkg, "windows" | "macos" | "linux")` from `@justfixit/jfx-lang`
-   (the bundled `docs/public/examples/check-jfx-example.mjs` does this for all
-   three).
-4. Submit the package unsigned (only `content_hash` in `signatures`). Do not add
+   set `provenance.generated_by` to `"human"`, and fill in non-empty
+   `rollback.steps` and `verification` steps.
+4. Validate and preview across all declared platforms with
+   `node scripts/validate-community-jfx.mjs fixtures/community/<package_id>/<version>.jfx`
+   (checks schema, 52-op vocabulary, Rust-parity rollback/license/hash rules,
+   and dry-run translation).
+5. Submit the package unsigned (only `content_hash` in `signatures`). Do not add
    a `platform` or `vendor` signature and do not claim certification.
    Maintainers review, test, and if accepted sign it with the official key.
 
