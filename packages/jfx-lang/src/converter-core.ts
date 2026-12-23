@@ -1664,6 +1664,23 @@ function mapPowerShellTokens(
       };
     }
     const [target] = resolved.values;
+    // Recognize the classic Windows Print Spooler queue cleanup idiom (D-12 / ISSUE-029).
+    if (
+      typeof target === "string" &&
+      /^[a-z]:\\windows\\system32\\spool\\printers\\\*$/i.test(
+        target.replace(/%windir%|%systemroot%|\$env:windir|\$env:systemroot/gi, "C:\\Windows").trim(),
+      )
+    ) {
+      return {
+        kind: "mapped",
+        steps: [
+          {
+            op: "CLEAR_PRINT_QUEUE",
+            rollbackOp: "LOG 'Print queue cleared; queued print jobs are not recoverable'",
+          },
+        ],
+      };
+    }
     const pathCheck = validateSafeTargetFilePath(target, false);
     if (!pathCheck.ok) {
       return {
