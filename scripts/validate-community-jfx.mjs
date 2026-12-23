@@ -20,7 +20,7 @@
  *   node scripts/validate-community-jfx.mjs [--json-report <path>] [--pr-number <n>] [--require-community] <files...>
  */
 
-import { readFileSync, writeFileSync, existsSync, lstatSync } from "node:fs";
+import { readFileSync, writeFileSync, lstatSync } from "node:fs";
 import { resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -344,7 +344,6 @@ async function main() {
   const jfx = await loadJfxLang();
   const results = [];
   for (const file of files) {
-    if (!existsSync(file)) continue;
     results.push(validateSingleFile(file, jfx, { requireCommunity }));
   }
 

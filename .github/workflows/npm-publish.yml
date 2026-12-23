@@ -17,13 +17,21 @@ permissions:
 
 jobs:
   publish:
-    # Only publish from the default branch or a release tag; never from an arbitrary dispatched ref.
-    if: github.event.repository.private == false && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    # Releases publish from their tag; manual dispatch only from main. Branch ancestry is re-checked below.
+    if: github.event.repository.private == false && ((github.event_name == 'release' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     environment: npm-publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the published commit to be on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

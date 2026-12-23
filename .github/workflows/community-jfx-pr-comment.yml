@@ -56,17 +56,38 @@ jobs:
               return;
             }
             const marker = '<!-- justfixit-jfx-validator -->';
-            const body = typeof report.markdown === 'string'
-              ? report.markdown.slice(0, 16 * 1024)
-              : '';
-            if (!body.startsWith(marker)) {
-              throw new Error('Report markdown missing expected marker.');
+            // Rebuild the comment from strictly typed fields with a fixed template; never post artifact markdown.
+            const safePath = /^[A-Za-z0-9._\/-]{1,200}$/;
+            const fence = (text) => {
+              const flat = String(text).replace(/[\r\n]+/g, ' ').slice(0, 300);
+              const longest = (flat.match(/`+/g) || ['']).reduce((m, x) => Math.max(m, x.length), 0);
+              const f = '`'.repeat(Math.max(3, longest + 1));
+              return `${f}\n${flat}\n${f}`;
+            };
+            const results = Array.isArray(report.results) ? report.results.slice(0, 50) : [];
+            const okCount = results.filter((r) => r && r.ok === true).length;
+            const failCount = results.length - okCount;
+            const lines = [
+              marker,
+              failCount === 0 && results.length > 0 ? '### ✅ JFX Package Validation Passed' : '### ❌ JFX Package Validation Failed',
+              '',
+              `Passed: **${okCount}** | Failed: **${failCount}**`,
+              '',
+            ];
+            for (const r of results) {
+              const name = r && typeof r.file === 'string' && safePath.test(r.file) ? r.file : '(unprintable path)';
+              if (r && r.ok === true) {
+                lines.push(`- ✅ \`${name}\``);
+              } else {
+                lines.push(`- ❌ \`${name}\``);
+                const errs = Array.isArray(r?.errors) ? r.errors.slice(0, 8) : [];
+                for (const e of errs) {
+                  lines.push('', fence(e));
+                }
+              }
             }
-            // Defence in depth: the body is data, never HTML. Reject raw tags beyond the marker and any @mentions.
-            const rest = body.slice(marker.length);
-            if (/<(?!https:\/\/justfixit\.ai\/convert>)/.test(rest) || /(^|[^\w])@[A-Za-z0-9]/.test(rest)) {
-              throw new Error('Report markdown contains raw HTML or @mentions; refusing to post.');
-            }
+            lines.push('', 'Maintainers review, test on real systems, and sign accepted fixes. Convert scripts at https://justfixit.ai/convert');
+            const body = lines.join('\n').slice(0, 16 * 1024);
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
