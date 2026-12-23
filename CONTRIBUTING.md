@@ -57,7 +57,9 @@ pnpm --filter @justfixit/jfx-lang cli --dry-run ../../docs/public/examples/previ
 ```
 
 `pnpm test` runs `@justfixit/jfx-lang`, `@justfixit/signing`, and
-`@justfixit/ai-providers`. The `jfx` CLI defaults to dry-run preview; real
+`@justfixit/ai-providers`. Standalone ESLint is not configured in this
+repository; `pnpm build` runs strict TypeScript typechecking (`tsc`). The
+`jfx` CLI defaults to dry-run preview; real
 execution requires explicit `--execute`, a valid cryptographic signature under
 a trusted key (`--trusted-key`), and interactive TTY confirmation.
 
