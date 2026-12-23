@@ -224,13 +224,12 @@ Four TypeScript packages and the fixtures they are tested against:
   constrain model output) describes an older shape (`metadata`, `diagnose`,
   `steps`, `rollback`, `verify`) than the JSON schema (`diagnostics`,
   `execution.steps`, `verification`, …). Align them.
-- **Note on Rust scripts:** `packages/jfx-lang/package.json` defines
-  `build:rust`, `test:rust`, and `lint:rust` scripts that reference
-  `../local-agent`; the Rust runtime lives in the separate
+- **Rust runtime:** The Rust runtime (`justfixit-jfx` / `justfixit-types`)
+  lives in the separate
   [`JustFixIt-AI/justfixit-agent`](https://github.com/JustFixIt-AI/justfixit-agent)
   repository.
-- **TODO:** add a standalone ESLint configuration for `pnpm lint` in this
-  repository.
+- **Linting:** Standalone ESLint is not configured in this repository;
+  `pnpm build` runs strict TypeScript typechecking (`tsc`).
 - **Publish status:** `@justfixit/jfx-lang` (`"private": false`, bin `jfx` ->
   `dist/cli.js`), `@justfixit/signing`, and `@justfixit/shared-types` are
   publishable, and `@justfixit/ai-providers` is `private`, **but no package is
