@@ -44,6 +44,8 @@ export interface ByoLlmProviderConfig {
   model?: string;
   endpoint?: string;
   apiKeyEnv?: string;
+  /** Allow sending the API key to an endpoint host other than the provider default. */
+  allowKeyToCustomEndpoint?: boolean;
   timeoutMs?: number;
   maxTokens?: number;
   env?: NodeJS.ProcessEnv;
@@ -122,8 +124,20 @@ const BLOCKED_METADATA_HOSTS = new Set([
 const PACKAGE_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/i;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
+function unmapIpv4InIpv6(host: string): string {
+  const dotted = /^(?:0{0,4}:){0,5}:?ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
+  if (dotted) return dotted[1];
+  const hex = /^(?:0{0,4}:){0,5}:?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (hex) {
+    const hi = Number.parseInt(hex[1], 16);
+    const lo = Number.parseInt(hex[2], 16);
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  return host;
+}
+
 function isPrivateLinkLocalOrMetadataHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const lower = unmapIpv4InIpv6(hostname.toLowerCase().replace(/^\[|\]$/g, ""));
   if (BLOCKED_METADATA_HOSTS.has(lower) || BLOCKED_METADATA_HOSTS.has(hostname.toLowerCase())) {
     return true;
   }
@@ -291,6 +305,16 @@ export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftComple
     config.apiKeyEnv?.trim() || DEFAULT_PROVIDER_API_KEY_ENV[provider] || null;
   const apiKey = keyEnvName ? env[keyEnvName]?.trim() || "" : "";
 
+  if (apiKey && provider !== "ollama" && !config.allowKeyToCustomEndpoint) {
+    const defaultHost = new URL(DEFAULT_PROVIDER_ENDPOINTS[provider]).hostname.toLowerCase();
+    const host = new URL(baseEndpoint).hostname.toLowerCase();
+    if (host !== defaultHost && !LOOPBACK_HOSTS.has(host)) {
+      throw new Error(
+        `Refusing to send the ${provider} API key to custom endpoint host "${new URL(baseEndpoint).hostname}". Pass --allow-key-to-custom-endpoint only if you trust that host.`,
+      );
+    }
+  }
+
   if (provider !== "ollama" && keyEnvName && !apiKey) {
     throw new Error(
       `Missing API key for provider "${provider}": set environment variable ${keyEnvName} (never pass secrets as CLI flags).`,
@@ -448,7 +472,7 @@ function normalizeUnsignedCommunityDraft(
     pkg.provenance && typeof pkg.provenance === "object" && !Array.isArray(pkg.provenance)
       ? { ...(pkg.provenance as Record<string, unknown>) }
       : {};
-  prov.generated_by = "human";
+  prov.generated_by = "pipeline";
   if (options.modelLabel?.trim()) {
     prov.model = options.modelLabel.trim();
   }

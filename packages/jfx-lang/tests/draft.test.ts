@@ -90,6 +90,9 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     expect(() => validateDraftEndpointUrl("https://metadata.google.internal/computeMetadata")).toThrow(/SSRF/i);
     expect(() => validateDraftEndpointUrl("https://[fe80::1]/v1")).toThrow(/SSRF/i);
     expect(() => validateDraftEndpointUrl("https://[fd00:ec2::254]/v1")).toThrow(/SSRF/i);
+    expect(() => validateDraftEndpointUrl("https://[::ffff:169.254.169.254]/v1")).toThrow(/SSRF/i);
+    expect(() => validateDraftEndpointUrl("https://[::ffff:a9fe:a9fe]/v1")).toThrow(/SSRF/i);
+    expect(() => validateDraftEndpointUrl("https://[::ffff:fe80:1]/v1")).not.toThrow();
   });
 
   it("builds strict prompts embedding live 52-op vocabulary and strips fences", () => {
@@ -123,7 +126,7 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     expect(res.package?.package_id).toBe("com.community.os-check");
     expect(res.package?.metadata.license).toBe("CC-BY-SA-4.0");
     expect(res.package?.provenance).toEqual({
-      generated_by: "human",
+      generated_by: "pipeline",
       model: "qwen2.5-coder:14b",
     });
     expect(res.package?.signatures?.platform).toBeUndefined();
@@ -266,5 +269,17 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     expect(code2).toBe(1);
     expect(err2.join("\n")).toMatch(/symlink/i);
     expect(readFileSync(target, "utf8")).toBe("keep-me");
+  });
+
+  it("refuses to send an API key to a non-default endpoint host unless explicitly allowed", () => {
+    const env = { OPENAI_API_KEY: "test-key" };
+    expect(() =>
+      createByoLlmCompleter({ provider: "openai", endpoint: "https://evil.example.com/v1", env }),
+    ).toThrow(/Refusing to send/);
+    expect(() =>
+      createByoLlmCompleter({ provider: "openai", endpoint: "https://evil.example.com/v1", env, allowKeyToCustomEndpoint: true }),
+    ).not.toThrow();
+    expect(() => createByoLlmCompleter({ provider: "openai", env })).not.toThrow();
+    expect(() => createByoLlmCompleter({ provider: "openai", endpoint: "http://127.0.0.1:4000/v1", env })).not.toThrow();
   });
 });

@@ -1575,6 +1575,7 @@ async function runDraftSubcommand(
     stdout("  --model <name>           Model override (default depends on provider)");
     stdout("  --endpoint <url>         Custom endpoint (HTTPS remote; HTTP loopback only)");
     stdout("  --api-key-env <VAR>      Environment variable holding provider API key");
+    stdout("  --allow-key-to-custom-endpoint  Send the API key to a non-default endpoint host (trusted hosts only)");
     stdout("  --max-retries <0..5>     Self-repair retries on validation error (default: 2)");
     stdout("  --timeout-ms <ms>        HTTP request timeout (default: 120000)");
     stdout("  --out <file>             Write unsigned draft JSON to exact file path");
@@ -1593,6 +1594,7 @@ async function runDraftSubcommand(
   let model: string | undefined;
   let endpoint: string | undefined;
   let apiKeyEnv: string | undefined;
+  let allowKeyToCustomEndpoint = false;
   let maxRetries = DEFAULT_DRAFT_MAX_RETRIES;
   let timeoutMs = DEFAULT_DRAFT_TIMEOUT_MS;
   let outFile: string | undefined;
@@ -1633,6 +1635,7 @@ async function runDraftSubcommand(
       } else if (arg === "--model") model = next();
       else if (arg === "--endpoint") endpoint = next();
       else if (arg === "--api-key-env") apiKeyEnv = next();
+      else if (arg === "--allow-key-to-custom-endpoint") allowKeyToCustomEndpoint = true;
       else if (arg === "--max-retries") {
         const n = Number.parseInt(next(), 10);
         if (!Number.isInteger(n) || n < 0 || n > 5) {
@@ -1721,6 +1724,7 @@ async function runDraftSubcommand(
       model: resolvedModel,
       endpoint: resolvedEndpoint,
       apiKeyEnv,
+      allowKeyToCustomEndpoint,
       timeoutMs,
       env,
     });
