@@ -902,4 +902,20 @@ describe("Converter fail-safe registry rollback, strict default, VAL-02 parity, 
     expect(blockedCopy.valid).toBe(false);
     expect(blockedCopy.unsupportedLines).toHaveLength(2);
   });
+
+  it("maps classic Windows Print Spooler cleanup to CLEAR_PRINT_QUEUE (D-12 / ISSUE-029)", () => {
+    const script = [
+      "Stop-Service Spooler",
+      "Remove-Item C:\\Windows\\System32\\spool\\PRINTERS\\* -Force",
+      "Start-Service Spooler",
+    ].join("\n");
+    const res = convertScriptToJfx(script, { language: "powershell", platform: "windows" });
+    expect(res.unsupportedLines).toHaveLength(0);
+    expect(res.package).toBeDefined();
+    expect(res.package!.execution.steps.map((s) => s.op)).toEqual([
+      "STOP_SERVICE 'Spooler'",
+      "CLEAR_PRINT_QUEUE",
+      "START_SERVICE 'Spooler'",
+    ]);
+  });
 });
