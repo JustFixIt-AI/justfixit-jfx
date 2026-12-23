@@ -53,7 +53,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          git -C pr-data diff -z --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'fixtures/community/**/*.jfx' 'fixtures/community/**/*.json' 'fixtures/structured/**/*.jfx' > /tmp/changed-files.z
+          git -C pr-data diff -z --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" -- ':(glob)fixtures/community/**/*.jfx' ':(glob)fixtures/community/**/*.json' ':(glob)fixtures/structured/**/*.jfx' > /tmp/changed-files.z
           mapfile -d '' -t CHANGED < /tmp/changed-files.z
           FILES=()
           for f in "${CHANGED[@]}"; do
