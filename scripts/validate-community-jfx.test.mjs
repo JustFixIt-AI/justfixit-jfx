@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -134,6 +134,28 @@ test("rejects duplicate JSON keys via JCS guard", async () => {
     const res = validateSingleFile(direct, jfx, { requireCommunity: true });
     assert.equal(res.ok, false);
     assert.ok(res.errors.some((e) => e.includes("JCS safety guard")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("refuses symlinked submissions and neutralises HTML and @mentions in the report", async () => {
+  const jfx = await loadJfxLang();
+  const dir = mkdtempSync(join(tmpdir(), "jfx-validate-sec-"));
+  try {
+    const target = join(dir, "real.jfx");
+    const link = join(dir, "link.jfx");
+    writeFileSync(target, "{}");
+    symlinkSync(target, link);
+    const res = validateSingleFile(link, jfx, { requireCommunity: true });
+    assert.equal(res.ok, false);
+    assert.match(res.errors.join("\n"), /symlinks are not allowed/);
+
+    const { markdown } = buildMarkdownReport([
+      { file: "x.jfx", ok: false, community: true, platforms: [], errors: ["<img src=x onerror=1> ping @everyone"] },
+    ]);
+    assert.ok(!markdown.includes("<img"));
+    assert.ok(!/@everyone/.test(markdown));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

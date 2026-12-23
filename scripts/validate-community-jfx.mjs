@@ -20,7 +20,7 @@
  *   node scripts/validate-community-jfx.mjs [--json-report <path>] [--pr-number <n>] [--require-community] <files...>
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, lstatSync } from "node:fs";
 import { resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -39,7 +39,7 @@ function isCommunityPath(filePath) {
 
 function normalizeDisplayPath(filePath) {
   const rel = isAbsolute(filePath) ? relative(process.cwd(), filePath) : filePath;
-  return rel.replace(/\\/g, "/");
+  return rel.replace(/\\/g, "/").replace(/^pr-data\//, "");
 }
 
 function normalizePlatforms(pkg) {
@@ -63,7 +63,12 @@ function normalizePlatforms(pkg) {
 }
 
 function sanitizeInline(text) {
-  return String(text).replace(/[\r\n]+/g, " ").replace(/`/g, "'").slice(0, 300);
+  return String(text)
+    .replace(/[\r\n]+/g, " ")
+    .replace(/`/g, "'")
+    .replace(/</g, "&lt;")
+    .replace(/@/g, "@\u200b")
+    .slice(0, 300);
 }
 
 export async function loadJfxLang() {
@@ -80,6 +85,9 @@ export function validateSingleFile(filePath, jfx, options = {}) {
 
   let rawText;
   try {
+    if (lstatSync(filePath).isSymbolicLink()) {
+      throw new Error("symlinks are not allowed");
+    }
     rawText = readFileSync(filePath, "utf8");
   } catch (err) {
     return {

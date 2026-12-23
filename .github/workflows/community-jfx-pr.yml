@@ -17,9 +17,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Trusted tooling: the validator script, lockfile and build come from the BASE commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      # Untrusted data: the PR head is checked out into a subdirectory and only read as data.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-data
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -28,10 +38,10 @@ jobs:
       - name: Install standalone pnpm
         run: npm install -g pnpm@10.34.5
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Install dependencies (base lockfile)
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Build JFX validator
+      - name: Build JFX validator (base sources)
         run: pnpm --filter @justfixit/shared-types --filter @justfixit/signing --filter @justfixit/jfx-lang build
 
       - name: Validate changed JFX packages (TS + Rust-parity rules)
@@ -43,7 +53,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          mapfile -t FILES < <(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'fixtures/community/**/*.jfx' 'fixtures/community/**/*.json' 'fixtures/structured/**/*.jfx' || true)
+          mapfile -t CHANGED < <(git -C pr-data diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'fixtures/community/**/*.jfx' 'fixtures/community/**/*.json' 'fixtures/structured/**/*.jfx' || true)
+          FILES=()
+          for f in "${CHANGED[@]}"; do
+            if [ -L "pr-data/$f" ]; then
+              echo "::error::Symlinks are not allowed in community submissions: $f"
+              exit 1
+            fi
+            FILES+=("pr-data/$f")
+          done
 
           VALIDATOR_EXIT=0
           if [ "${#FILES[@]}" -eq 0 ]; then

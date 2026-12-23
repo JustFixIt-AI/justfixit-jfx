@@ -17,7 +17,9 @@ permissions:
 
 jobs:
   publish:
-    if: github.event.repository.private == false
+    # Only publish from the default branch or a release tag; never from an arbitrary dispatched ref.
+    if: github.event.repository.private == false && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    environment: npm-publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

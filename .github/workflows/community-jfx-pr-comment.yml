@@ -62,6 +62,11 @@ jobs:
             if (!body.startsWith(marker)) {
               throw new Error('Report markdown missing expected marker.');
             }
+            // Defence in depth: the body is data, never HTML. Reject raw tags beyond the marker and any @mentions.
+            const rest = body.slice(marker.length);
+            if (/<(?!https:\/\/justfixit\.ai\/convert>)/.test(rest) || /(^|[^\w])@[A-Za-z0-9]/.test(rest)) {
+              throw new Error('Report markdown contains raw HTML or @mentions; refusing to post.');
+            }
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
