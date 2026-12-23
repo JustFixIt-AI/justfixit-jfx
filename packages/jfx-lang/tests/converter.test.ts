@@ -918,4 +918,15 @@ describe("Converter fail-safe registry rollback, strict default, VAL-02 parity, 
       "START_SERVICE 'Spooler'",
     ]);
   });
+
+  it("does not widen a bare spool\\PRINTERS directory delete into CLEAR_PRINT_QUEUE", () => {
+    for (const target of [
+      "C:\\Windows\\System32\\spool\\PRINTERS",
+      "C:\\Windows\\System32\\spool\\PRINTERS\\",
+    ]) {
+      const res = convertScriptToJfx(`Remove-Item ${target} -Force`, { language: "powershell", platform: "windows" });
+      const ops = res.package?.execution.steps.map((s) => s.op) ?? [];
+      expect(ops).not.toContain("CLEAR_PRINT_QUEUE");
+    }
+  });
 });
