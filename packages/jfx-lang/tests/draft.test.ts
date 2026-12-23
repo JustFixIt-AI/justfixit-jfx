@@ -229,6 +229,26 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     expect(() =>
       createByoLlmCompleter({ provider: "anthropic", env: {} }),
     ).toThrow(/ANTHROPIC_API_KEY/);
+
+    // A custom variable name is never echoed back into output
+    expect(() =>
+      createByoLlmCompleter({ provider: "openai", apiKeyEnv: "MY_SECRET_NAME_XYZ", env: {} }),
+    ).toThrow(/named by --api-key-env/);
+    try {
+      createByoLlmCompleter({ provider: "openai", apiKeyEnv: "MY_SECRET_NAME_XYZ", env: {} });
+    } catch (e) {
+      expect(String((e as Error).message)).not.toContain("MY_SECRET_NAME_XYZ");
+    }
+  });
+
+  it("extracts fenced JSON in linear time on hostile model output", () => {
+    expect(extractJsonObject("```JSON\n{\"a\":3}\n```")).toBe('{"a":3}');
+    expect(extractJsonObject("```\n{\"a\":4}```")).toBe('{"a":4}');
+    expect(extractJsonObject("text ```json {\"a\":5} ``` tail")).toBe('{"a":5}');
+    const hostile = "```" + " \n".repeat(200_000) + "{";
+    const started = Date.now();
+    extractJsonObject(hostile);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it("supports CLI --print-prompt with zero network and refuses symlink --out", async () => {

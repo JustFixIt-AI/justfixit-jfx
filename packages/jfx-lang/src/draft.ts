@@ -112,6 +112,21 @@ export const DEFAULT_PROVIDER_API_KEY_ENV: Readonly<Record<DraftProvider, string
   gemini: "GEMINI_API_KEY",
 };
 
+const MISSING_KEY_MESSAGES: Readonly<Record<DraftProvider, string>> = {
+  ollama: "",
+  openai: 'Missing API key for provider "openai": set environment variable OPENAI_API_KEY (never pass secrets as CLI flags).',
+  anthropic:
+    'Missing API key for provider "anthropic": set environment variable ANTHROPIC_API_KEY (never pass secrets as CLI flags).',
+  gemini: 'Missing API key for provider "gemini": set environment variable GEMINI_API_KEY (never pass secrets as CLI flags).',
+};
+
+function missingKeyMessage(provider: DraftProvider, customVariable: boolean): string {
+  if (customVariable) {
+    return `Missing API key for provider "${provider}": the environment variable named by --api-key-env is not set (never pass secrets as CLI flags).`;
+  }
+  return MISSING_KEY_MESSAGES[provider];
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const BLOCKED_METADATA_HOSTS = new Set([
   "metadata.google.internal",
@@ -236,13 +251,26 @@ export function buildDraftPrompts(req: DraftPromptRequest): { system: string; us
 }
 
 /**
+ * Linear-time replacement for a lazy `/```(?:json)?\s*([\s\S]*?)```/i` match:
+ * that pattern backtracks polynomially on hostile model output.
+ */
+function unwrapMarkdownFence(text: string): string {
+  const open = text.indexOf("```");
+  if (open === -1) return text;
+  let start = open + 3;
+  if (text.slice(start, start + 4).toLowerCase() === "json") start += 4;
+  const close = text.indexOf("```", start);
+  if (close === -1) return text;
+  return text.slice(start, close).trim();
+}
+
+/**
  * Unwrap optional markdown ```json fences and extract the raw JSON object text
  * before passing it to `assertSafeJcsJsonText`.
  */
 export function extractJsonObject(text: string): string {
   const trimmed = text.trim();
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+  const candidate = unwrapMarkdownFence(trimmed);
   if (candidate.startsWith("{") && candidate.endsWith("}")) {
     return candidate;
   }
@@ -316,9 +344,7 @@ export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftComple
   }
 
   if (provider !== "ollama" && keyEnvName && !apiKey) {
-    throw new Error(
-      `Missing API key for provider "${provider}": set environment variable ${keyEnvName} (never pass secrets as CLI flags).`,
-    );
+    throw new Error(missingKeyMessage(provider, Boolean(config.apiKeyEnv?.trim())));
   }
 
   return async (messages) => {
