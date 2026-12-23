@@ -1,8 +1,27 @@
 {
   "name": "@justfixit/shared-types",
   "version": "0.2.0-preview",
+  "description": "Shared TypeScript types and JFX 1.0 contracts for justfixit.AI",
   "license": "Apache-2.0",
   "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://justfixit.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx.git",
+    "directory": "packages/shared-types"
+  },
+  "bugs": {
+    "url": "https://github.com/JustFixIt-AI/justfixit-jfx/issues"
+  },
+  "keywords": [
+    "justfixit",
+    "jfx",
+    "types",
+    "computer-repair"
+  ],
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

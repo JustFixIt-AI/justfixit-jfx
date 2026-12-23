@@ -1,0 +1,107 @@
+name: Validate Community JFX PR
+
+on:
+  pull_request:
+    paths:
+      - 'fixtures/community/**/*.jfx'
+      - 'fixtures/community/**/*.json'
+      - 'fixtures/structured/**/*.jfx'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate-jfx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install standalone pnpm
+        run: npm install -g pnpm@10.34.5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build JFX validator
+        run: pnpm --filter @justfixit/shared-types --filter @justfixit/signing --filter @justfixit/jfx-lang build
+
+      - name: Validate changed JFX packages
+        id: validate
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'fixtures/**/*.jfx' 'fixtures/community/**/*.json' || true)
+          if [ -z "$CHANGED" ]; then
+            echo "No added/modified JFX files to validate."
+            {
+              echo "passed=true"
+              echo "summary=No added or modified JFX files matched validation globs."
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          OK_COUNT=0
+          FAIL_COUNT=0
+          LINES=""
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            [ -f "$file" ] || continue
+            if OUT=$(pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/$file" 2>&1); then
+              OK_COUNT=$((OK_COUNT + 1))
+              LINES="${LINES}- ✅ \`${file}\` — valid JFX 1.0 schema, zero raw shell, dry-run OK\n"
+            else
+              FAIL_COUNT=$((FAIL_COUNT + 1))
+              FIRST_ERR=$(echo "$OUT" | grep -m1 -E "Error:|FAIL" || echo "Validation failed")
+              LINES="${LINES}- ❌ \`${file}\` — ${FIRST_ERR}\n"
+            fi
+          done <<< "$CHANGED"
+
+          {
+            echo "passed=$([ "$FAIL_COUNT" -eq 0 ] && echo true || echo false)"
+            echo "ok_count=$OK_COUNT"
+            echo "fail_count=$FAIL_COUNT"
+            echo "details<<EOF"
+            printf "%b" "$LINES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$FAIL_COUNT" -ne 0 ]; then
+            printf "%b" "$LINES" >&2
+            exit 1
+          fi
+
+      - name: Comment validation summary on PR
+        if: always() && steps.validate.outputs.details != ''
+        uses: actions/github-script@ed597411d8f924eee13f98a9d61557a6f5127b89 # v8.0.0
+        env:
+          PASSED: ${{ steps.validate.outputs.passed }}
+          OK_COUNT: ${{ steps.validate.outputs.ok_count }}
+          FAIL_COUNT: ${{ steps.validate.outputs.fail_count }}
+          DETAILS: ${{ steps.validate.outputs.details }}
+        with:
+          script: |
+            const ok = process.env.PASSED === 'true'
+            const heading = ok
+              ? '### ✅ JFX Package Validation Passed'
+              : '### ❌ JFX Package Validation Failed'
+            const footer = ok
+              ? '\nReady for maintainer review & cryptographic signing under **CC BY-SA 4.0**.\nTip: convert more scripts in your browser at https://justfixit.ai/convert'
+              : '\nFix the errors above (or re-convert at https://justfixit.ai/convert) and push an update.'
+            const body = `${heading}\n\nPassed: **${process.env.OK_COUNT || 0}** | Failed: **${process.env.FAIL_COUNT || 0}**\n\n${process.env.DETAILS}${footer}`
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            })

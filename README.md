@@ -477,21 +477,28 @@ only launches executables on an allowlist and rejects patterns such as
 
 ## Writing and submitting a JFX fix
 
-You can author a JFX package **by converting an existing PowerShell or Bash script**,
-**by hand**, or **by drafting it with any AI assistant
-(local Ollama, Claude, or ChatGPT)** and validating it deterministically with
-the JFX toolkit.
+You can author a JFX package **right in your browser (zero clone)**, **by converting a single PowerShell/Bash script or an entire folder**, **by hand**, or **with any AI assistant (local Ollama, Claude, or ChatGPT)**.
 
-### Option A: Convert a PowerShell or Bash script (`jfx convert`)
+> **Easiest path (30 seconds):** Open **[justfixit.ai/convert](https://justfixit.ai/convert)**, paste a PowerShell or Bash script, inspect the live JFX 1.0 JSON + rollback steps, and click **Submit Fix to GitHub** to open a pre-filled PR under **CC BY-SA 4.0**. Looking for a fix to submit? Grab an open [Good First Fix issue](https://github.com/JustFixIt-AI/justfixit-jfx/issues?q=is%3Aopen+label%3Afix-request).
+
+### Option A: Convert a single script (`jfx convert`) or a whole folder (`jfx import`)
 
 ```sh
+# Convert one PowerShell or Bash script
 pnpm --filter @justfixit/jfx-lang cli convert "$PWD/my-fix.ps1" \
   --platform windows \
   --id org.example.my-fix \
   --name "My Remediation Fix" \
   --out "$PWD/my-fix.jfx.json" \
   --strict
+
+# Bulk-import an entire folder of .ps1 / .sh scripts into <id>/1.0.0.jfx packages
+pnpm --filter @justfixit/jfx-lang cli import "$PWD/my-scripts" \
+  --out "$PWD/jfx-pack" \
+  --prefix com.community
 ```
+
+Every pull request touching `fixtures/community/**/*.jfx` is automatically validated by our [PR validation workflow](.github/workflows/community-jfx-pr.yml) and receives a pass/fail summary comment right on the PR.
 
 `jfx convert` deterministically maps safe remediation commands (services, DNS flush,
 safe single-file operations, non-sensitive Windows registry edits, package installs/updates,

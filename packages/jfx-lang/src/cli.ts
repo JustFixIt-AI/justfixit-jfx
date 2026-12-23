@@ -53,6 +53,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   realpathSync,
@@ -61,7 +62,7 @@ import {
   existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import type { HybridPublicKeyV2, JfxPackage } from "@justfixit/shared-types";
@@ -172,6 +173,7 @@ function printUsage(write: (line: string) => void): void {
   write("  jfx sign <pkg.json> (--private-key <path> | --gen-key [--dev-skip-rust]) [--rust-bin <path>] [--out <path>] [--signer <name>]");
   write("  jfx verify <pkg.json> [--trusted-key <hex|path>]");
   write("  jfx convert <script.ps1|script.sh> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--id <id>] [--name <title>] [--out <pkg.json>] [--strict]");
+  write("  jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--json]");
   write("  jfx restore <snapshot-dir> [--dry-run] [--execute]");
   write("");
   write("Default mode is dry-run (no changes made). Real execution requires --execute,");
@@ -1533,6 +1535,400 @@ function runConvertSubcommand(
   return 0;
 }
 
+// ── Subcommand: import ───────────────────────────────────────────
+
+const MAX_IMPORT_FILES = 500;
+const IMPORT_SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "target",
+  ".next",
+  ".turbo",
+]);
+const IMPORT_SCRIPT_EXTS = new Set([".ps1", ".sh", ".bash"]);
+
+interface ImportFileResult {
+  file: string;
+  packageId: string | null;
+  status: "converted" | "partial" | "failed";
+  outputPath: string | null;
+  language: string | null;
+  platform: string | null;
+  mappedSteps: number;
+  rollbackSteps: number;
+  unsupportedCount: number;
+  contentHash: string | null;
+  errors: string[];
+}
+
+function deriveImportSlug(relPath: string, ext: string): string {
+  const withoutExt = relPath.slice(0, relPath.length - ext.length);
+  const cleaned = withoutExt
+    .toLowerCase()
+    .replace(/[\\/]+/g, "-")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned.slice(0, 64).replace(/-+$/g, "") || "fix";
+}
+
+function normalizeNamespacePrefix(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase().replace(/\.+$/g, "");
+  if (!trimmed || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.includes("..") || trimmed.includes("//")) {
+    return null;
+  }
+  return trimmed;
+}
+
+function collectImportScripts(
+  rootDir: string,
+  maxFiles: number,
+): { files: string[]; skippedSymlinks: string[]; truncated: boolean } {
+  const files: string[] = [];
+  const skippedSymlinks: string[] = [];
+  let truncated = false;
+
+  const walk = (currentDir: string): void => {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (truncated) return;
+      const fullPath = join(currentDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        skippedSymlinks.push(relative(rootDir, fullPath));
+        continue;
+      }
+      if (entry.isDirectory()) {
+        if (!IMPORT_SKIP_DIRS.has(entry.name)) {
+          walk(fullPath);
+        }
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      const ext = extname(entry.name).toLowerCase();
+      if (!IMPORT_SCRIPT_EXTS.has(ext)) {
+        continue;
+      }
+      if (files.length >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      files.push(fullPath);
+    }
+  };
+
+  walk(rootDir);
+  return { files, skippedSymlinks, truncated };
+}
+
+function runImportSubcommand(
+  argv: readonly string[],
+  defaultPlatform: DryRunPlatform,
+  stdout: (line: string) => void,
+  stderr: (line: string) => void,
+): number {
+  let outDirArg: string | undefined;
+  let platformArg: DryRunPlatform | undefined;
+  let langArg: ScriptLanguage = "auto";
+  let prefix = "com.community";
+  let strict = false;
+  let jsonOutput = false;
+  const dirs: string[] = [];
+
+  const validPlatforms = new Set<DryRunPlatform>(["windows", "macos", "linux"]);
+  const validLangs = new Set<ScriptLanguage>(["powershell", "bash", "auto"]);
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      stdout(
+        "Usage: jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--json]",
+      );
+      return 0;
+    } else if (arg === "--strict") {
+      strict = true;
+    } else if (arg === "--non-strict" || arg === "--no-strict") {
+      strict = false;
+    } else if (arg === "--json") {
+      jsonOutput = true;
+    } else if (arg === "--out" || arg.startsWith("--out=")) {
+      const val = arg === "--out" ? argv[++i]?.trim() : arg.slice("--out=".length).trim();
+      if (!val || val.startsWith("-")) {
+        stderr("Error: --out requires an output directory path");
+        return 1;
+      }
+      outDirArg = val;
+    } else if (arg === "--platform" || arg.startsWith("--platform=")) {
+      const val =
+        arg === "--platform" ? argv[++i]?.trim() : arg.slice("--platform=".length).trim();
+      if (!val || !validPlatforms.has(val as DryRunPlatform)) {
+        stderr("Error: --platform must be one of: windows, macos, linux");
+        return 1;
+      }
+      platformArg = val as DryRunPlatform;
+    } else if (arg === "--lang" || arg.startsWith("--lang=")) {
+      const val = arg === "--lang" ? argv[++i]?.trim() : arg.slice("--lang=".length).trim();
+      if (!val || !validLangs.has(val as ScriptLanguage)) {
+        stderr("Error: --lang must be one of: powershell, bash, auto");
+        return 1;
+      }
+      langArg = val as ScriptLanguage;
+    } else if (arg === "--prefix" || arg.startsWith("--prefix=")) {
+      const val = arg === "--prefix" ? argv[++i]?.trim() : arg.slice("--prefix=".length).trim();
+      const normalized = val ? normalizeNamespacePrefix(val) : null;
+      if (!normalized) {
+        stderr("Error: --prefix must be a valid reverse-DNS namespace (e.g. com.community)");
+        return 1;
+      }
+      prefix = normalized;
+    } else if (arg.startsWith("-")) {
+      stderr(`Error: Unknown flag for import: ${arg}`);
+      return 1;
+    } else {
+      dirs.push(arg);
+    }
+  }
+
+  if (dirs.length !== 1) {
+    stderr("Error: import requires exactly one input directory path");
+    return 1;
+  }
+  if (!outDirArg) {
+    stderr("Error: import requires --out <dir>");
+    return 1;
+  }
+
+  const rootDir = resolve(dirs[0]);
+  try {
+    const rootStats = lstatSync(rootDir);
+    if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
+      stderr(`Error: Import source '${rootDir}' must be a regular directory (not a symlink)`);
+      return 1;
+    }
+  } catch {
+    stderr(`Error: Cannot access import directory: ${rootDir}`);
+    return 1;
+  }
+
+  const outDir = resolve(outDirArg);
+  try {
+    const outStats = lstatSync(outDir);
+    if (outStats.isSymbolicLink() || !outStats.isDirectory()) {
+      stderr(`Error: Output path '${outDir}' must be a regular directory (not a symlink)`);
+      return 1;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      stderr(`Error: Cannot access output directory: ${outDir}`);
+      return 1;
+    }
+    mkdirSync(outDir, { recursive: true });
+  }
+
+  const { files, skippedSymlinks, truncated } = collectImportScripts(rootDir, MAX_IMPORT_FILES);
+  const usedIds = new Set<string>();
+  const results: ImportFileResult[] = [];
+  let converted = 0;
+  let partial = 0;
+  let failed = 0;
+
+  for (const scriptPath of files) {
+    const rel = relative(rootDir, scriptPath);
+    const ext = extname(scriptPath).toLowerCase();
+    const readOutcome = readRegularScriptFileBounded(scriptPath, MAX_CONVERTER_SCRIPT_BYTES);
+    if (!readOutcome.ok) {
+      failed += 1;
+      results.push({
+        file: rel,
+        packageId: null,
+        status: "failed",
+        outputPath: null,
+        language: null,
+        platform: null,
+        mappedSteps: 0,
+        rollbackSteps: 0,
+        unsupportedCount: 0,
+        contentHash: null,
+        errors: [readOutcome.error],
+      });
+      continue;
+    }
+
+    const effectiveLang: ScriptLanguage =
+      langArg !== "auto"
+        ? langArg
+        : ext === ".ps1"
+          ? "powershell"
+          : "bash";
+
+    const effectivePlatform: DryRunPlatform =
+      platformArg ??
+      (effectiveLang === "powershell"
+        ? "windows"
+        : defaultPlatform === "windows"
+          ? "linux"
+          : defaultPlatform);
+
+    const baseSlug = deriveImportSlug(rel, ext);
+    let candidateId = `${prefix}.${baseSlug}`;
+    let suffix = 2;
+    while (usedIds.has(candidateId)) {
+      candidateId = `${prefix}.${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(candidateId);
+
+    const derivedName = basename(scriptPath, ext).replace(/[-_]+/g, " ").trim() || baseSlug;
+
+    const conv = convertScriptToJfx(readOutcome.content, {
+      language: effectiveLang,
+      platform: effectivePlatform,
+      packageId: candidateId,
+      name: derivedName,
+      strict,
+    });
+
+    if (!conv.valid || !conv.package) {
+      failed += 1;
+      const errors = [
+        ...conv.diagnostics,
+        ...conv.unsupportedLines.map((u) => `Line ${u.lineNumber}: ${u.reason}`),
+      ];
+      results.push({
+        file: rel,
+        packageId: candidateId,
+        status: "failed",
+        outputPath: null,
+        language: conv.language,
+        platform: conv.platform,
+        mappedSteps: conv.mappedSteps.length,
+        rollbackSteps: 0,
+        unsupportedCount: conv.unsupportedLines.length,
+        contentHash: null,
+        errors: errors.length > 0 ? errors : ["No supported JFX 1.0 remediation steps found"],
+      });
+      continue;
+    }
+
+    const pkgDir = join(outDir, candidateId);
+    const destFile = join(pkgDir, `${conv.package.version}.jfx`);
+    try {
+      mkdirSync(pkgDir, { recursive: true });
+      try {
+        const destStats = lstatSync(destFile);
+        if (destStats.isSymbolicLink() || !destStats.isFile()) {
+          throw new Error(`Refusing to overwrite symlink or non-regular path '${destFile}'`);
+        }
+      } catch (statErr) {
+        if ((statErr as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw statErr;
+        }
+      }
+      writeFileSync(destFile, `${JSON.stringify(conv.package, null, 2)}\n`, "utf-8");
+    } catch (err) {
+      failed += 1;
+      results.push({
+        file: rel,
+        packageId: candidateId,
+        status: "failed",
+        outputPath: null,
+        language: conv.language,
+        platform: conv.platform,
+        mappedSteps: conv.mappedSteps.length,
+        rollbackSteps: conv.package.rollback.steps.length,
+        unsupportedCount: conv.unsupportedLines.length,
+        contentHash: null,
+        errors: [err instanceof Error ? err.message : String(err)],
+      });
+      continue;
+    }
+
+    const isPartial = conv.unsupportedLines.length > 0;
+    if (isPartial) {
+      partial += 1;
+    } else {
+      converted += 1;
+    }
+
+    results.push({
+      file: rel,
+      packageId: candidateId,
+      status: isPartial ? "partial" : "converted",
+      outputPath: relative(outDir, destFile),
+      language: conv.language,
+      platform: conv.platform,
+      mappedSteps: conv.mappedSteps.length,
+      rollbackSteps: conv.package.rollback.steps.length,
+      unsupportedCount: conv.unsupportedLines.length,
+      contentHash: conv.contentHash ?? null,
+      errors: conv.unsupportedLines.map((u) => `Skipped line ${u.lineNumber}: ${u.reason}`),
+    });
+  }
+
+  if (jsonOutput) {
+    stdout(
+      JSON.stringify(
+        {
+          sourceDir: rootDir,
+          outputDir: outDir,
+          total: files.length,
+          converted,
+          partial,
+          failed,
+          skippedSymlinks,
+          truncated,
+          results,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    stdout("=".repeat(60));
+    stdout("  justfixit.AI — Bulk Script Importer (JFX 1.0)");
+    stdout("=".repeat(60));
+    stdout(`  Source:     ${rootDir}`);
+    stdout(`  Output:     ${outDir}`);
+    stdout(`  Scripts:    ${files.length}${truncated ? ` (capped at ${MAX_IMPORT_FILES})` : ""}`);
+    stdout(`  Converted:  ${converted}`);
+    stdout(`  Partial:    ${partial} (skipped unsupported lines)`);
+    stdout(`  Failed:     ${failed}`);
+    if (skippedSymlinks.length > 0) {
+      stdout(`  Symlinks skipped: ${skippedSymlinks.length}`);
+    }
+    stdout("=".repeat(60));
+    for (const r of results) {
+      const label = r.status === "converted" ? "OK" : r.status === "partial" ? "PARTIAL" : "FAIL";
+      const target = r.outputPath ? ` -> ${r.outputPath}` : "";
+      stdout(`  [${label}] ${r.file}${target} (${r.mappedSteps} steps, ${r.rollbackSteps} rollback)`);
+      for (const err of r.errors.slice(0, 3)) {
+        stdout(`         ${err}`);
+      }
+      if (r.errors.length > 3) {
+        stdout(`         ... and ${r.errors.length - 3} more`);
+      }
+    }
+    stdout("");
+    stdout("Next step: submit unsigned packages (.jfx with content_hash) under CC BY-SA 4.0 to");
+    stdout("  https://github.com/JustFixIt-AI/justfixit-jfx/tree/main/fixtures/community");
+    stdout("or convert single scripts in the browser at https://justfixit.ai/convert");
+  }
+
+  return converted + partial > 0 || files.length === 0 ? 0 : 1;
+}
+
 // ── Subcommand: restore ──────────────────────────────────────────
 
 async function runRestoreSubcommand(
@@ -1718,6 +2114,9 @@ export async function runCli(
   }
   if (argv[0] === "convert") {
     return runConvertSubcommand(argv.slice(1), detectedPlatform, stdout, stderr);
+  }
+  if (argv[0] === "import") {
+    return runImportSubcommand(argv.slice(1), detectedPlatform, stdout, stderr);
   }
   if (argv[0] === "restore") {
     return runRestoreSubcommand(argv.slice(1), deps, stdout, stderr);

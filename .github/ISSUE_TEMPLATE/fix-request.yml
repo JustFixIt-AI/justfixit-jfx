@@ -1,0 +1,41 @@
+name: Fix Package Request
+description: Request a new declarative JFX 1.0 fix package (or claim one to contribute!)
+title: "Fix: "
+labels: ["fix-request", "good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit a fix in under 5 minutes by converting a safe PowerShell or Bash script at **[justfixit.ai/convert](https://justfixit.ai/convert)**, then opening a PR under **CC BY-SA 4.0**.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Operating System
+      options:
+        - Windows 10/11
+        - macOS
+        - Linux
+        - Cross-platform
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Description
+      description: What breaks, what error message appears, and who hits this?
+    validations:
+      required: true
+  - type: textarea
+    id: hint
+    attributes:
+      label: Suggested Remediation Steps (or existing script hint)
+      description: Safe remediation commands (no destructive shell). Our converter maps them into JFX 1.0 ops automatically.
+    validations:
+      required: false
+  - type: checkboxes
+    id: license
+    attributes:
+      label: Contribution Terms
+      options:
+        - label: I understand community JFX packages are contributed unsigned (`content_hash` only) under CC BY-SA 4.0.
+          required: true
