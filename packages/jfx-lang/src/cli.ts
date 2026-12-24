@@ -43,12 +43,14 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
 } from "node:crypto";
 import {
   chmodSync,
   closeSync,
   constants as fsConstants,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -57,6 +59,8 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
   existsSync,
@@ -1548,6 +1552,39 @@ function runConvertSubcommand(
 
 // ── Subcommand: draft (BYO-LLM / OSS-2) ──────────────────────────
 
+/** Replace a file through a temp file and rename, which never writes through a symlink or hard link at `filePath`. */
+function replaceFileAtomically(filePath: string, text: string): void {
+  const tmp = `${filePath}.tmp-${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tmp, text, { encoding: "utf8", flag: "wx" });
+    renameSync(tmp, filePath);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+/** Write to an existing or new file, checking the opened file itself so a swapped path cannot redirect the write. */
+function writeThroughCheckedHandle(filePath: string, text: string): void {
+  let fd: number;
+  try {
+    fd = openSync(filePath, fsConstants.O_WRONLY | fsConstants.O_CREAT | (fsConstants.O_NOFOLLOW ?? 0), 0o666);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ELOOP") throw err;
+    throw new Error(`refusing to write to symlink --out target: ${filePath}`, { cause: err });
+  }
+  try {
+    const st = fstatSync(fd);
+    // Windows has no O_NOFOLLOW, so the path is checked as well before anything is truncated.
+    if (isSymlinkPath(filePath)) throw new Error(`refusing to write to symlink --out target: ${filePath}`);
+    if (st.isFile() && st.nlink > 1) throw new Error(`refusing to overwrite hard-linked --out target: ${filePath}`);
+    if (st.isFile()) ftruncateSync(fd, 0);
+    writeFileSync(fd, text, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function isSymlinkPath(path: string): boolean {
   try {
     return lstatSync(path).isSymbolicLink();
@@ -1776,15 +1813,12 @@ async function runDraftSubcommand(
   let writtenPath: string | undefined;
   if (outFile) {
     mkdirSync(dirname(resolve(outFile)), { recursive: true });
-    if (isSymlinkPath(outFile)) {
-      stderr(`Error: refusing to write to symlink --out target: ${outFile}`);
+    try {
+      writeThroughCheckedHandle(outFile, result.jsonText);
+    } catch (err) {
+      stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
-    if (existsSync(outFile) && lstatSync(outFile).nlink > 1) {
-      stderr(`Error: refusing to overwrite hard-linked --out target: ${outFile}`);
-      return 1;
-    }
-    writeFileSync(outFile, result.jsonText, "utf8");
     writtenPath = outFile;
   } else if (outDir) {
     const rootDir = resolve(outDir);
@@ -1803,10 +1837,12 @@ async function runDraftSubcommand(
         mkdirSync(destDir);
       }
       const destFile = join(destDir, `${result.package.version}.jfx`);
-      if (existsSync(destFile) || isSymlinkPath(destFile)) {
-        throw new Error(`refusing to overwrite existing target (remove it first): ${destFile}`);
+      try {
+        writeFileSync(destFile, result.jsonText, { encoding: "utf8", flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        throw new Error(`refusing to overwrite existing target (remove it first): ${destFile}`, { cause: err });
       }
-      writeFileSync(destFile, result.jsonText, { encoding: "utf8", flag: "wx" });
       writtenPath = destFile;
     } catch (err) {
       stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -2144,20 +2180,25 @@ function runImportSubcommand(
         }
         mkdirSync(pkgDir);
       }
-      try {
-        const destStats = lstatSync(destFile);
-        if (destStats.isSymbolicLink() || !destStats.isFile()) {
-          throw new Error(`Refusing to overwrite symlink or non-regular path '${destFile}'`);
+      const text = `${JSON.stringify(conv.package, null, 2)}\n`;
+      if (force) {
+        try {
+          const destStats = lstatSync(destFile);
+          if (destStats.isSymbolicLink() || !destStats.isFile()) {
+            throw new Error(`Refusing to overwrite symlink or non-regular path '${destFile}'`);
+          }
+        } catch (statErr) {
+          if ((statErr as NodeJS.ErrnoException).code !== "ENOENT") throw statErr;
         }
-        if (!force) {
-          throw new Error(`Refusing to overwrite existing '${destFile}' (pass --force to replace)`);
-        }
-      } catch (statErr) {
-        if ((statErr as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw statErr;
+        replaceFileAtomically(destFile, text);
+      } else {
+        try {
+          writeFileSync(destFile, text, { encoding: "utf8", flag: "wx" });
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+          throw new Error(`Refusing to overwrite existing '${destFile}' (pass --force to replace)`, { cause: err });
         }
       }
-      writeFileSync(destFile, `${JSON.stringify(conv.package, null, 2)}\n`, "utf-8");
     } catch (err) {
       failed += 1;
       results.push({
