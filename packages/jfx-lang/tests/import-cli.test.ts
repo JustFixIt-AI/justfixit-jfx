@@ -1,12 +1,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
-  mkdtempSync,
+  chmodSync,
+  existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
-  existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,7 +121,28 @@ describe("jfx import <dir>", () => {
     expect(sReport.results[0].outputPath).toBeNull();
   });
 
-  it("skips symlinked scripts and refuses symlinked source directories", async () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fails and names directories it could not read", async () => {
+    const src = makeTempDir("jfx-import-unreadable-src-");
+    const out = makeTempDir("jfx-import-unreadable-out-");
+    writeFileSync(join(src, "safe.sh"), "echo 'safe'\n", "utf-8");
+    const locked = join(src, "locked");
+    mkdirSync(locked);
+    const lines: string[] = [];
+    const io = { stdout: (l: string) => void lines.push(l), stderr: () => {} };
+    try {
+      chmodSync(locked, 0o000);
+      expect(await runCli(["import", src, "--out", out, "--json"], io)).toBe(1);
+      expect(JSON.parse(lines.splice(0).join("\n")).unreadableDirs).toEqual(["locked"]);
+      chmodSync(src, 0o000);
+      expect(await runCli(["import", src, "--out", out], io)).toBe(1);
+      expect(lines.join("\n")).toContain("Unreadable: .");
+    } finally {
+      chmodSync(src, 0o700);
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("skips symlinked scripts and refuses symlinked source directories", async () => {
     const src = makeTempDir("jfx-import-sym-src-");
     const out = makeTempDir("jfx-import-sym-out-");
     const targetDir = makeTempDir("jfx-import-outside-");
@@ -148,6 +170,70 @@ describe("jfx import <dir>", () => {
     });
     expect(symCode).toBe(1);
     expect(symErr.join(" ")).toContain("not a symlink");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses to write through a pre-planted symlink at <out>/<package-id>", async () => {
+    const src = makeTempDir("jfx-import-pd-src-");
+    const out = makeTempDir("jfx-import-pd-out-");
+    const outside = makeTempDir("jfx-import-pd-outside-");
+    writeFileSync(join(src, "flush.sh"), "echo 'x'\n", "utf-8");
+    symlinkSync(outside, join(out, "org.acme.flush"));
+
+    const lines: string[] = [];
+    const code = await runCli(["import", src, "--out", out, "--prefix", "org.acme", "--json"], {
+      stdout: (l) => lines.push(l),
+      stderr: () => {},
+    });
+    expect(code).toBe(1);
+    const report = JSON.parse(lines.join("\n"));
+    expect(report.failed).toBe(1);
+    expect(existsSync(join(outside, "1.0.0.jfx"))).toBe(false);
+  });
+
+  it("does not overwrite existing packages without --force and exits 1", async () => {
+    const src = makeTempDir("jfx-import-ow-src-");
+    const out = makeTempDir("jfx-import-ow-out-");
+    writeFileSync(join(src, "flush.sh"), "echo 'x'\n", "utf-8");
+    const args = ["import", src, "--out", out, "--prefix", "org.acme", "--json"];
+    const deps = { stdout: () => {}, stderr: () => {} };
+
+    expect(await runCli(args, deps)).toBe(0);
+    const dest = join(out, "org.acme.flush", "1.0.0.jfx");
+    writeFileSync(dest, "SENTINEL", "utf-8");
+
+    expect(await runCli(args, deps)).toBe(1);
+    expect(readFileSync(dest, "utf-8")).toBe("SENTINEL");
+
+    expect(await runCli([...args, "--force"], deps)).toBe(0);
+    expect(readFileSync(dest, "utf-8")).not.toBe("SENTINEL");
+  });
+
+  it("exits 1 when any script fails even if others converted", async () => {
+    const src = makeTempDir("jfx-import-mix-src-");
+    const out = makeTempDir("jfx-import-mix-out-");
+    writeFileSync(join(src, "good.sh"), "echo 'x'\n", "utf-8");
+    writeFileSync(join(src, "bad.ps1"), "Invoke-Expression $payload\n", "utf-8");
+
+    const lines: string[] = [];
+    const code = await runCli(["import", src, "--out", out, "--strict", "--json"], {
+      stdout: (l) => lines.push(l),
+      stderr: () => {},
+    });
+    expect(code).toBe(1);
+    const report = JSON.parse(lines.join("\n"));
+    expect(report.failed).toBeGreaterThan(0);
+  });
+
+  it("rejects --prefix segments that start or end with a hyphen", async () => {
+    const src = makeTempDir("jfx-import-pfx-");
+    const err: string[] = [];
+    expect(
+      await runCli(["import", src, "--out", src, "--prefix", "a.-b"], {
+        stdout: () => {},
+        stderr: (l) => err.push(l),
+      }),
+    ).toBe(1);
+    expect(err.join(" ")).toContain("--prefix");
   });
 
   it("prints usage and rejects missing --out or invalid --prefix", async () => {

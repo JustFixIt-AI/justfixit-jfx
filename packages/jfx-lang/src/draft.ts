@@ -44,7 +44,7 @@ export interface ByoLlmProviderConfig {
   model?: string;
   endpoint?: string;
   apiKeyEnv?: string;
-  /** Allow sending the API key to an endpoint host other than the provider default. */
+  /** Explicit opt-in to attach the resolved API key to a non-default, non-loopback endpoint host. */
   allowKeyToCustomEndpoint?: boolean;
   timeoutMs?: number;
   maxTokens?: number;
@@ -139,6 +139,12 @@ const BLOCKED_METADATA_HOSTS = new Set([
 const PACKAGE_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/i;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
+function stripTrailing(value: string, char: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === char) end -= 1;
+  return value.slice(0, end);
+}
+
 function unmapIpv4InIpv6(host: string): string {
   const dotted = /^(?:0{0,4}:){0,5}:?ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
   if (dotted) return dotted[1];
@@ -152,7 +158,7 @@ function unmapIpv4InIpv6(host: string): string {
 }
 
 function isPrivateLinkLocalOrMetadataHost(hostname: string): boolean {
-  const lower = unmapIpv4InIpv6(hostname.toLowerCase().replace(/^\[|\]$/g, ""));
+  const lower = unmapIpv4InIpv6(stripTrailing(hostname.toLowerCase().replace(/^\[|\]$/g, ""), "."));
   if (BLOCKED_METADATA_HOSTS.has(lower) || BLOCKED_METADATA_HOSTS.has(hostname.toLowerCase())) {
     return true;
   }
@@ -162,6 +168,10 @@ function isPrivateLinkLocalOrMetadataHost(hostname: string): boolean {
   if (/^fe[89ab][0-9a-f]?:/i.test(lower)) return true;
   if (/^fd00:ec2:/i.test(lower)) return true;
   return false;
+}
+
+export function isLoopbackEndpointHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
 
 /**
@@ -180,14 +190,18 @@ export function validateDraftEndpointUrl(rawUrl: string): URL {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`Invalid endpoint URL: ${trimmed}`);
+    throw new Error("Invalid endpoint URL.");
   }
   if (parsed.username || parsed.password) {
     throw new Error("Endpoint URL must not contain embedded credentials.");
   }
+  // Checked on the raw text: a bare trailing `?` or `#` parses to an empty search/hash
+  if (/[?#]/.test(trimmed)) {
+    throw new Error("Endpoint URL must not contain a query string or fragment.");
+  }
   const hostLower = parsed.hostname.toLowerCase();
   if (!hostLower) {
-    throw new Error(`Endpoint URL is missing a host: ${trimmed}`);
+    throw new Error("Endpoint URL is missing a host.");
   }
   if (isPrivateLinkLocalOrMetadataHost(hostLower)) {
     throw new Error(`Endpoint host is blocked by SSRF policy: ${parsed.hostname}`);
@@ -199,7 +213,7 @@ export function validateDraftEndpointUrl(rawUrl: string): URL {
     return parsed;
   }
   throw new Error(
-    `Endpoint URL must use https:// for remote hosts (http:// is allowed only on loopback): ${trimmed}`,
+    "Endpoint URL must use https:// for remote hosts (http:// is allowed only on loopback).",
   );
 }
 
@@ -285,6 +299,7 @@ export function extractJsonObject(text: string): string {
 async function readBoundedText(resp: Response, maxBytes: number): Promise<string> {
   const lenHeader = Number(resp.headers.get("content-length") ?? "0");
   if (Number.isFinite(lenHeader) && lenHeader > maxBytes) {
+    await resp.body?.cancel().catch(() => {});
     throw new Error(`LLM response exceeded ${maxBytes} byte safety limit.`);
   }
   const reader = resp.body?.getReader();
@@ -319,11 +334,12 @@ async function readBoundedText(resp: Response, maxBytes: number): Promise<string
 export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftCompleter {
   const provider = config.provider;
   const model = (config.model?.trim() || DEFAULT_PROVIDER_MODELS[provider]).trim();
-  const baseEndpoint = validateDraftEndpointUrl(
+  const endpointUrl = validateDraftEndpointUrl(
     config.endpoint?.trim() || DEFAULT_PROVIDER_ENDPOINTS[provider],
-  )
-    .toString()
-    .replace(/\/+$/, "");
+  );
+  const baseEndpoint = stripTrailing(endpointUrl.toString(), "/");
+  const keyOptional =
+    provider === "ollama" || (provider === "openai" && isLoopbackEndpointHost(endpointUrl.hostname));
   const timeoutMs = config.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS;
   const maxTokens = config.maxTokens ?? 4096;
   const env = config.env ?? process.env;
@@ -333,19 +349,22 @@ export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftComple
     config.apiKeyEnv?.trim() || DEFAULT_PROVIDER_API_KEY_ENV[provider] || null;
   const apiKey = keyEnvName ? env[keyEnvName]?.trim() || "" : "";
 
-  if (apiKey && provider !== "ollama" && !config.allowKeyToCustomEndpoint) {
+  if (!keyOptional && keyEnvName && !apiKey) {
+    throw new Error(missingKeyMessage(provider, Boolean(config.apiKeyEnv?.trim())));
+  }
+
+  if (provider !== "ollama" && apiKey) {
+    const host = endpointUrl.hostname.toLowerCase();
     const defaultHost = new URL(DEFAULT_PROVIDER_ENDPOINTS[provider]).hostname.toLowerCase();
-    const host = new URL(baseEndpoint).hostname.toLowerCase();
-    if (host !== defaultHost && !LOOPBACK_HOSTS.has(host)) {
+    if (host !== defaultHost && !isLoopbackEndpointHost(host) && config.allowKeyToCustomEndpoint !== true) {
       throw new Error(
-        `Refusing to send the ${provider} API key to custom endpoint host "${new URL(baseEndpoint).hostname}". Pass --allow-key-to-custom-endpoint only if you trust that host.`,
+        `Refusing to send the ${provider} API key to custom endpoint host "${endpointUrl.hostname}". Pass --allow-key-to-custom-endpoint only if you trust that host.`,
       );
     }
   }
 
-  if (provider !== "ollama" && keyEnvName && !apiKey) {
-    throw new Error(missingKeyMessage(provider, Boolean(config.apiKeyEnv?.trim())));
-  }
+  const redactKey = (text: string): string =>
+    apiKey ? text.replaceAll(apiKey, "[REDACTED]") : text;
 
   return async (messages) => {
     const controller = new AbortController();
@@ -431,11 +450,17 @@ export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftComple
 
       const rawText = await readBoundedText(resp, MAX_DRAFT_RESPONSE_BYTES);
       if (!resp.ok) {
-        const snippet = rawText.replace(/\s+/g, " ").slice(0, 240);
+        const snippet = redactKey(rawText).replace(/\s+/g, " ").slice(0, 240);
         throw new Error(`Provider "${provider}" returned HTTP ${resp.status}: ${snippet}`);
       }
 
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        // The engine's message quotes the body, which could cut an echoed key in half.
+        throw new Error(`Provider "${provider}" returned invalid JSON.`);
+      }
       let content = "";
 
       if (provider === "ollama") {
@@ -465,6 +490,11 @@ export function createByoLlmCompleter(config: ByoLlmProviderConfig): DraftComple
         throw new Error(`Provider "${provider}" returned an empty completion.`);
       }
       return { content, model };
+    } catch (err) {
+      // fetch() quotes a header value it rejects, so transport errors can carry the key too.
+      const message = err instanceof Error ? err.message : String(err);
+      const safe = redactKey(message);
+      throw safe === message ? err : new Error(safe);
     } finally {
       clearTimeout(timer);
     }
@@ -516,7 +546,7 @@ function normalizeUnsignedCommunityDraft(
 
 function validateRustParityAndDryRun(
   pkg: JfxPackage,
-  fallbackPlatforms: readonly DryRunPlatform[],
+  requestedPlatforms: readonly DryRunPlatform[],
 ): { errors: string[]; platforms: DryRunPlatform[]; dryRunSummary: DraftDryRunSummary[] } {
   const errors: string[] = [];
 
@@ -570,9 +600,22 @@ function validateRustParityAndDryRun(
   const platforms: DryRunPlatform[] =
     resolvedPlats.length > 0
       ? resolvedPlats
-      : fallbackPlatforms.length > 0
-        ? [...fallbackPlatforms]
+      : requestedPlatforms.length > 0
+        ? [...requestedPlatforms]
         : ["windows"];
+
+  if (Array.isArray(rawPlats) && rawPlats.length > 0) {
+    const missing = requestedPlatforms.filter((p) => !resolvedPlats.includes(p));
+    if (missing.length > 0) {
+      errors.push(
+        `metadata.platform: draft must cover the requested platform(s) ${missing.join(", ")} (declared: ${resolvedPlats.join(", ") || "none valid"}).`,
+      );
+    }
+  } else if (requestedPlatforms.length > 0) {
+    errors.push(
+      `metadata.platform: must be declared and include the requested platform(s) ${requestedPlatforms.join(", ")}.`,
+    );
+  }
 
   const dryRunSummary: DraftDryRunSummary[] = [];
   for (const plat of platforms) {
@@ -600,6 +643,9 @@ function validateRustParityAndDryRun(
  * using a contributor-supplied LLM completer with bounded self-repair retries.
  */
 export async function draftJfxWithLlm(options: DraftJfxOptions): Promise<DraftJfxResult> {
+  if (Number.isNaN(options.maxRetries)) {
+    throw new Error("maxRetries must be a number.");
+  }
   const maxRetries = Math.max(
     0,
     Math.min(MAX_DRAFT_RETRIES, Math.floor(options.maxRetries ?? DEFAULT_DRAFT_MAX_RETRIES)),
