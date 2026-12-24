@@ -94,9 +94,9 @@ pnpm --filter @justfixit/jfx-lang cli draft \
 | Guardrail | Behavior |
 | :--- | :--- |
 | **Forged signature stripping** | Any `signatures` array hallucinated by the LLM is stripped before saving — community drafts are always unsigned |
-| **SSRF guard** | Custom `--base-url` endpoints reject private/link-local/metadata IPs off-loopback and disallow redirects |
+| **SSRF guard** | Custom `--endpoint` URLs reject private/link-local/metadata IPs off-loopback, query strings and fragments, and disallow redirects |
 | **Validation + self-repair loop** | Runs `@justfixit/jfx-lang` schema, security policy, and rollback checks; feeds structured validation errors back to the model to repair automatically |
-| **Symlink-safe output** | `--out` and `--out-dir` refuse symlink targets so drafts cannot overwrite unintended files |
+| **Symlink-safe output** | `--out` and `--out-dir` refuse symlink targets, and `--out-dir` never replaces an existing draft, so drafts cannot overwrite unintended files |
 | **Zero telemetry** | Calls only the provider you explicitly configured |
 
 ## Submitting Your Draft as a Community PR

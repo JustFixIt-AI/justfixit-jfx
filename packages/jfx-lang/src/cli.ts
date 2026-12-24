@@ -43,12 +43,14 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
 } from "node:crypto";
 import {
   chmodSync,
   closeSync,
   constants as fsConstants,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -57,6 +59,8 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
   existsSync,
@@ -183,8 +187,8 @@ function printUsage(write: (line: string) => void): void {
   write("  jfx sign <pkg.json> (--private-key <path> | --gen-key [--dev-skip-rust]) [--rust-bin <path>] [--out <path>] [--signer <name>]");
   write("  jfx verify <pkg.json> [--trusted-key <hex|path>]");
   write("  jfx convert <script.ps1|script.sh> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--id <id>] [--name <title>] [--out <pkg.json>] [--strict]");
+  write("  jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--force] [--json]");
   write("  jfx draft --symptom <text> [--platform windows|macos|linux] [--provider ollama|openai|anthropic|gemini] [--model <name>] [--out <file> | --out-dir <dir>] [--print-prompt]");
-  write("  jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--json]");
   write("  jfx restore <snapshot-dir> [--dry-run] [--execute]");
   write("");
   write("Default mode is dry-run (no changes made). Real execution requires --execute,");
@@ -1548,6 +1552,39 @@ function runConvertSubcommand(
 
 // ── Subcommand: draft (BYO-LLM / OSS-2) ──────────────────────────
 
+/** Replace a file through a temp file and rename, which never writes through a symlink or hard link at `filePath`. */
+function replaceFileAtomically(filePath: string, text: string): void {
+  const tmp = `${filePath}.tmp-${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tmp, text, { encoding: "utf8", flag: "wx" });
+    renameSync(tmp, filePath);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+/** Write to an existing or new file, checking the opened file itself so a swapped path cannot redirect the write. */
+function writeThroughCheckedHandle(filePath: string, text: string): void {
+  let fd: number;
+  try {
+    fd = openSync(filePath, fsConstants.O_WRONLY | fsConstants.O_CREAT | (fsConstants.O_NOFOLLOW ?? 0), 0o666);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ELOOP") throw err;
+    throw new Error(`refusing to write to symlink --out target: ${filePath}`, { cause: err });
+  }
+  try {
+    const st = fstatSync(fd);
+    // Windows has no O_NOFOLLOW, so the path is checked as well before anything is truncated.
+    if (isSymlinkPath(filePath)) throw new Error(`refusing to write to symlink --out target: ${filePath}`);
+    if (st.isFile() && st.nlink > 1) throw new Error(`refusing to overwrite hard-linked --out target: ${filePath}`);
+    if (st.isFile()) ftruncateSync(fd, 0);
+    writeFileSync(fd, text, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function isSymlinkPath(path: string): boolean {
   try {
     return lstatSync(path).isSymbolicLink();
@@ -1639,15 +1676,17 @@ async function runDraftSubcommand(
       else if (arg === "--api-key-env") apiKeyEnv = next();
       else if (arg === "--allow-key-to-custom-endpoint") allowKeyToCustomEndpoint = true;
       else if (arg === "--max-retries") {
-        const n = Number.parseInt(next(), 10);
+        const raw = next().trim();
+        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
         if (!Number.isInteger(n) || n < 0 || n > 5) {
           throw new Error("--max-retries must be an integer between 0 and 5.");
         }
         maxRetries = n;
       } else if (arg === "--timeout-ms") {
-        const n = Number.parseInt(next(), 10);
-        if (!Number.isInteger(n) || n < 1000) {
-          throw new Error("--timeout-ms must be an integer >= 1000.");
+        const raw = next().trim();
+        const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+        if (!Number.isSafeInteger(n) || n < 1000 || n > 600_000) {
+          throw new Error("--timeout-ms must be an integer between 1000 and 600000.");
         }
         timeoutMs = n;
       } else if (arg === "--out") outFile = next();
@@ -1719,6 +1758,20 @@ async function runDraftSubcommand(
   const resolvedModel = model?.trim() || DEFAULT_PROVIDER_MODELS[provider];
   const resolvedEndpoint = endpoint?.trim() || DEFAULT_PROVIDER_ENDPOINTS[provider];
 
+  if (allowKeyToCustomEndpoint && endpoint) {
+    try {
+      const customHost = new URL(resolvedEndpoint).hostname;
+      const defaultHost = new URL(DEFAULT_PROVIDER_ENDPOINTS[provider]).hostname;
+      if (customHost !== defaultHost) {
+        stderr(
+          `Warning: the API key from the environment will be sent to a non-default endpoint host (${customHost}). Only continue if you trust it.`,
+        );
+      }
+    } catch {
+      // endpoint validity is enforced by createByoLlmCompleter below
+    }
+  }
+
   let complete;
   try {
     complete = createByoLlmCompleter({
@@ -1760,22 +1813,41 @@ async function runDraftSubcommand(
   let writtenPath: string | undefined;
   if (outFile) {
     mkdirSync(dirname(resolve(outFile)), { recursive: true });
-    if (isSymlinkPath(outFile)) {
-      stderr(`Error: refusing to write to symlink --out target: ${outFile}`);
+    try {
+      writeThroughCheckedHandle(outFile, result.jsonText);
+    } catch (err) {
+      stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
-    writeFileSync(outFile, result.jsonText, "utf8");
     writtenPath = outFile;
   } else if (outDir) {
-    const destDir = join(resolve(outDir), result.package.package_id);
-    mkdirSync(destDir, { recursive: true });
-    const destFile = join(destDir, `${result.package.version}.jfx`);
-    if (isSymlinkPath(destFile)) {
-      stderr(`Error: refusing to write to symlink target: ${destFile}`);
+    const rootDir = resolve(outDir);
+    const destDir = join(rootDir, result.package.package_id);
+    try {
+      mkdirSync(rootDir, { recursive: true });
+      if (isSymlinkPath(rootDir)) {
+        throw new Error(`refusing to write into symlink --out-dir: ${outDir}`);
+      }
+      if (existsSync(destDir) || isSymlinkPath(destDir)) {
+        const st = lstatSync(destDir);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new Error(`refusing to write through symlink or non-directory path: ${destDir}`);
+        }
+      } else {
+        mkdirSync(destDir);
+      }
+      const destFile = join(destDir, `${result.package.version}.jfx`);
+      try {
+        writeFileSync(destFile, result.jsonText, { encoding: "utf8", flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        throw new Error(`refusing to overwrite existing target (remove it first): ${destFile}`, { cause: err });
+      }
+      writtenPath = destFile;
+    } catch (err) {
+      stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
-    writeFileSync(destFile, result.jsonText, "utf8");
-    writtenPath = destFile;
   }
 
   if (jsonMode) {
@@ -1845,15 +1917,19 @@ function normalizeNamespacePrefix(raw: string): string | null {
   if (trimmed.includes("..") || trimmed.includes("//")) {
     return null;
   }
+  if (trimmed.split(".").some((segment) => segment.startsWith("-") || segment.endsWith("-"))) {
+    return null;
+  }
   return trimmed;
 }
 
 function collectImportScripts(
   rootDir: string,
   maxFiles: number,
-): { files: string[]; skippedSymlinks: string[]; truncated: boolean } {
+): { files: string[]; skippedSymlinks: string[]; unreadableDirs: string[]; truncated: boolean } {
   const files: string[] = [];
   const skippedSymlinks: string[] = [];
+  const unreadableDirs: string[] = [];
   let truncated = false;
 
   const walk = (currentDir: string): void => {
@@ -1862,6 +1938,7 @@ function collectImportScripts(
     try {
       entries = readdirSync(currentDir, { withFileTypes: true });
     } catch {
+      unreadableDirs.push(relative(rootDir, currentDir) || ".");
       return;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -1894,7 +1971,7 @@ function collectImportScripts(
   };
 
   walk(rootDir);
-  return { files, skippedSymlinks, truncated };
+  return { files, skippedSymlinks, unreadableDirs, truncated };
 }
 
 function runImportSubcommand(
@@ -1909,6 +1986,7 @@ function runImportSubcommand(
   let prefix = "com.community";
   let strict = false;
   let jsonOutput = false;
+  let force = false;
   const dirs: string[] = [];
 
   const validPlatforms = new Set<DryRunPlatform>(["windows", "macos", "linux"]);
@@ -1918,7 +1996,7 @@ function runImportSubcommand(
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
       stdout(
-        "Usage: jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--json]",
+        "Usage: jfx import <dir> --out <dir> [--platform windows|macos|linux] [--lang powershell|bash|auto] [--prefix <namespace>] [--strict|--non-strict] [--force] [--json]",
       );
       return 0;
     } else if (arg === "--strict") {
@@ -1927,6 +2005,8 @@ function runImportSubcommand(
       strict = false;
     } else if (arg === "--json") {
       jsonOutput = true;
+    } else if (arg === "--force") {
+      force = true;
     } else if (arg === "--out" || arg.startsWith("--out=")) {
       const val = arg === "--out" ? argv[++i]?.trim() : arg.slice("--out=".length).trim();
       if (!val || val.startsWith("-")) {
@@ -2001,7 +2081,7 @@ function runImportSubcommand(
     mkdirSync(outDir, { recursive: true });
   }
 
-  const { files, skippedSymlinks, truncated } = collectImportScripts(rootDir, MAX_IMPORT_FILES);
+  const { files, skippedSymlinks, unreadableDirs, truncated } = collectImportScripts(rootDir, MAX_IMPORT_FILES);
   const usedIds = new Set<string>();
   const results: ImportFileResult[] = [];
   let converted = 0;
@@ -2089,18 +2169,36 @@ function runImportSubcommand(
     const pkgDir = join(outDir, candidateId);
     const destFile = join(pkgDir, `${conv.package.version}.jfx`);
     try {
-      mkdirSync(pkgDir, { recursive: true });
       try {
-        const destStats = lstatSync(destFile);
-        if (destStats.isSymbolicLink() || !destStats.isFile()) {
-          throw new Error(`Refusing to overwrite symlink or non-regular path '${destFile}'`);
+        const dirStats = lstatSync(pkgDir);
+        if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
+          throw new Error(`Refusing to write through symlink or non-directory path '${pkgDir}'`);
         }
-      } catch (statErr) {
-        if ((statErr as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw statErr;
+      } catch (dirErr) {
+        if ((dirErr as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw dirErr;
+        }
+        mkdirSync(pkgDir);
+      }
+      const text = `${JSON.stringify(conv.package, null, 2)}\n`;
+      if (force) {
+        try {
+          const destStats = lstatSync(destFile);
+          if (destStats.isSymbolicLink() || !destStats.isFile()) {
+            throw new Error(`Refusing to overwrite symlink or non-regular path '${destFile}'`);
+          }
+        } catch (statErr) {
+          if ((statErr as NodeJS.ErrnoException).code !== "ENOENT") throw statErr;
+        }
+        replaceFileAtomically(destFile, text);
+      } else {
+        try {
+          writeFileSync(destFile, text, { encoding: "utf8", flag: "wx" });
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+          throw new Error(`Refusing to overwrite existing '${destFile}' (pass --force to replace)`, { cause: err });
         }
       }
-      writeFileSync(destFile, `${JSON.stringify(conv.package, null, 2)}\n`, "utf-8");
     } catch (err) {
       failed += 1;
       results.push({
@@ -2152,6 +2250,7 @@ function runImportSubcommand(
           partial,
           failed,
           skippedSymlinks,
+          unreadableDirs,
           truncated,
           results,
         },
@@ -2172,6 +2271,9 @@ function runImportSubcommand(
     if (skippedSymlinks.length > 0) {
       stdout(`  Symlinks skipped: ${skippedSymlinks.length}`);
     }
+    for (const dir of unreadableDirs) {
+      stdout(`  Unreadable: ${dir} (its scripts were not imported)`);
+    }
     stdout("=".repeat(60));
     for (const r of results) {
       const label = r.status === "converted" ? "OK" : r.status === "partial" ? "PARTIAL" : "FAIL";
@@ -2191,7 +2293,7 @@ function runImportSubcommand(
     stdout("or convert single scripts in the browser at https://justfixit.ai/convert");
   }
 
-  return converted + partial > 0 || files.length === 0 ? 0 : 1;
+  return failed > 0 || truncated || unreadableDirs.length > 0 ? 1 : 0;
 }
 
 // ── Subcommand: restore ──────────────────────────────────────────
