@@ -254,7 +254,7 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     expect(Date.now() - started).toBeLessThan(500);
   });
 
-  it("supports CLI --print-prompt with zero network and refuses symlink --out", async () => {
+  it("supports CLI --print-prompt with zero network", async () => {
     const out: string[] = [];
     const err: string[] = [];
     const code = await runCli(
@@ -275,8 +275,9 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     const combined = out.join("\n");
     expect(combined).toContain("FLUSH_DNS");
     expect(combined).toContain("com.community.dns-stale");
+  });
 
-    // Symlink --out target fails closed
+  it.skipIf(process.platform === "win32")("refuses a symlink --out and leaves its target untouched", async () => {
     const dir = mkdtempSync(join(tmpdir(), "jfx-draft-sym-"));
     tempDirs.push(dir);
     const target = join(dir, "target.txt");
@@ -379,7 +380,7 @@ describe("BYO-LLM fix-drafting engine (OSS-2 / jfx draft)", () => {
     const outside = join(dir, "outside");
     mkdirSync(outRoot);
     mkdirSync(outside);
-    symlinkSync(outside, join(outRoot, "com.community.os-version-check"));
+    symlinkSync(outside, join(outRoot, "com.community.os-version-check"), process.platform === "win32" ? "junction" : "dir");
 
     const err: string[] = [];
     const code = await runCli(
