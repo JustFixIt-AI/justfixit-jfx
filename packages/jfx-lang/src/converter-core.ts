@@ -1664,10 +1664,11 @@ function mapPowerShellTokens(
       };
     }
     const [target] = resolved.values;
-    // Recognize the classic Windows Print Spooler queue cleanup idiom (D-12 / ISSUE-029).
+    // Recognize the classic Windows Print Spooler queue cleanup idiom (D-12).
+    // CLEAR_PRINT_QUEUE acts on the running system, so only its own C: spool folder may match.
     if (
       typeof target === "string" &&
-      /^[a-z]:\\windows\\system32\\spool\\printers\\\*$/i.test(
+      /^c:\\windows\\system32\\spool\\printers\\\*(?:\.spl|\.shd)?$/i.test(
         target.replace(/%windir%|%systemroot%|\$env:windir|\$env:systemroot/gi, "C:\\Windows").trim(),
       )
     ) {
@@ -3074,6 +3075,7 @@ export function convertScriptToJfxDraft(
       estimated_time_minutes: Math.max(1, Math.ceil(executionSteps.length * 0.5)),
       requires_reboot: false,
       tags: Array.from(new Set([category, language, "converted"])),
+      license: "CC-BY-SA-4.0",
       ...(options.tier ? { tier: options.tier } : {}),
     },
     signatures: {
