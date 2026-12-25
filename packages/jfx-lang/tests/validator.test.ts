@@ -592,4 +592,12 @@ describe("validatePackage — category enum and legacy step forms", () => {
         'Legacy string step is not supported; use an object with "step", "op" and "on_fail"',
     });
   });
+
+  it("rejects non-ed25519 signature_format values such as rsa-sha256 in the schema", () => {
+    const pkg = makeValidPackage();
+    pkg.signatures.signature_format = "rsa-sha256";
+    const result = validatePackage(pkg);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.path === "$.signatures.signature_format")).toBe(true);
+  });
 });
