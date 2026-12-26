@@ -923,10 +923,24 @@ describe("Converter fail-safe registry rollback, strict default, VAL-02 parity, 
     for (const target of [
       "C:\\Windows\\System32\\spool\\PRINTERS",
       "C:\\Windows\\System32\\spool\\PRINTERS\\",
+      "D:\\Windows\\System32\\spool\\PRINTERS\\*",
     ]) {
       const res = convertScriptToJfx(`Remove-Item ${target} -Force`, { language: "powershell", platform: "windows" });
       const ops = res.package?.execution.steps.map((s) => s.op) ?? [];
       expect(ops).not.toContain("CLEAR_PRINT_QUEUE");
+    }
+  });
+
+  it("maps .spl and .shd spool cleanups on C: and stamps CC-BY-SA-4.0 license", () => {
+    for (const target of [
+      "%windir%\\System32\\spool\\PRINTERS\\*",
+      "$env:SystemRoot\\System32\\spool\\PRINTERS\\*.spl",
+      "C:\\Windows\\System32\\spool\\PRINTERS\\*.shd",
+    ]) {
+      const res = convertScriptToJfx(`Remove-Item ${target} -Force`, { language: "powershell", platform: "windows" });
+      expect(res.valid).toBe(true);
+      expect(res.package!.metadata.license).toBe("CC-BY-SA-4.0");
+      expect(res.package!.execution.steps.map((s) => s.op)).toEqual(["CLEAR_PRINT_QUEUE"]);
     }
   });
 });

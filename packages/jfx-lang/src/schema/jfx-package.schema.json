@@ -186,7 +186,7 @@
           "type": "string",
           "pattern": "^sha384:[0-9a-f]{96}$"
         },
-        "signature_format": { "type": "string", "enum": ["ed25519", "rsa-sha256"] },
+        "signature_format": { "type": "string", "enum": ["ed25519"] },
         "v2": { "$ref": "#/definitions/SignatureEnvelopeV2" },
         "v2_vendor": { "$ref": "#/definitions/SignatureEnvelopeV2" }
       },
