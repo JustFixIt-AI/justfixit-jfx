@@ -212,48 +212,11 @@ How `jfx convert` enforces fail-closed safety:
   line in the input script cannot be safely mapped. Symbolic links and scripts
   larger than 256 KiB are also rejected fail-closed.
 
-## 6. Generate a JFX draft with your own LLM (`jfx draft` / OSS-2)
+## 6. Generate a JFX draft with an AI assistant (Ollama, Claude, or ChatGPT)
 
-Use a local Ollama/vLLM GPU or your own OpenAI, Anthropic, or Gemini API key to
-draft a **schema-valid, Rust-parity, dry-run-verified unsigned JFX 1.0 package**
-with zero maintainer credentials:
-
-```bash
-# Local GPU / Ollama (default: http://127.0.0.1:11434, model qwen2.5-coder:14b)
-pnpm --filter @justfixit/jfx-lang cli draft \
-  --symptom "Windows DNS cache returns stale IP addresses" \
-  --platform windows \
-  --id com.community.dns-cache-flush \
-  --out-dir "$PWD/fixtures/community"
-
-# Bring-your-own API key (read strictly from env var — never CLI flags)
-OPENAI_API_KEY=... pnpm --filter @justfixit/jfx-lang cli draft \
-  --provider openai \
-  --symptom "Reset stuck Print Spooler queue on Windows" \
-  --platform windows \
-  --id com.community.spooler-reset \
-  --out-dir "$PWD/fixtures/community"
-
-# Zero-network prompt output for pasting into any chat UI
-pnpm --filter @justfixit/jfx-lang cli draft \
-  --symptom "macOS audio output stops after sleep" \
-  --platform macos \
-  --id com.community.macos-audio-reset \
-  --print-prompt
-```
-
-`jfx draft` enforces SSRF protection on custom `--endpoint` URLs (HTTPS required
-for remote hosts; HTTP loopback only; metadata/link-local hosts blocked),
-caps responses at 512 KiB, strips any hallucinated `platform`/`vendor`
-signatures, stamps `metadata.license: "CC-BY-SA-4.0"`, computes canonical
-RFC 8785 `signatures.content_hash`, checks non-empty `rollback.steps`, runs
-`dryRunPackage()` on every declared platform, and retries with structured
-validation feedback up to `--max-retries` (0–5, default 2) before failing
-closed.
-
-### Manual chat UI fallback
-
-If you prefer pasting into Claude, ChatGPT, or a local web UI without `jfx draft`:
+You do not need to write JFX JSON from scratch. You can use any local model
+(Ollama) or cloud assistant (Claude, ChatGPT) to draft a JFX 1.0 package, and
+then validate every field and operation deterministically with `@justfixit/jfx-lang`.
 
 1. **Prompt your model** with the target symptom, OS, and [`jfx-package.schema.json`](https://github.com/JustFixIt-AI/justfixit-jfx/blob/main/packages/jfx-lang/src/schema/jfx-package.schema.json):
 
@@ -282,17 +245,14 @@ If you prefer pasting into Claude, ChatGPT, or a local web UI without `jfx draft
 
    Paste the printed `sha256:...` digest into `signatures.content_hash`.
 
-3. **Validate and preview safely (TS + Rust-parity checks), from the `justfixit-jfx` repository root:**
+3. **Validate and preview safely (dry-run default), from the `justfixit-jfx` repository root:**
 
    ```bash
-   # Place community submissions at the canonical path:
-   # fixtures/community/<package_id>/<version>.jfx
-   node scripts/validate-community-jfx.mjs "$PWD/fixtures/community/<package_id>/<version>.jfx"
+   pnpm --filter @justfixit/jfx-lang cli --dry-run "$PWD/my-fix.jfx.json"
    ```
 
-   Inspect every translated step. Fix any schema, non-empty `rollback.steps`,
-   `metadata.license: "CC-BY-SA-4.0"`, denied-path, or system-tool allowlist
-   errors until validation succeeds with zero `noop` translations.
+   Inspect every translated step. Fix any schema, denied-path, or system-tool
+   allowlist errors until validation succeeds with zero `noop` translations.
 
 4. **Choose your publishing path:**
    - **Self-hosted / private fleet:** Sign your reviewed `.jfx` directory with
@@ -348,6 +308,7 @@ preview, or local cryptographic test passed.
 
 ## Source references
 
+- [Use your AI to generate, validate & submit JFX packages (`BYO_LLM_FIX_DRAFTING.md`)](BYO_LLM_FIX_DRAFTING.md)
 - [Package validator (`validator.ts`)](https://github.com/JustFixIt-AI/justfixit-jfx/blob/main/packages/jfx-lang/src/validator.ts)
 - [Preview CLI (`cli.ts`)](https://github.com/JustFixIt-AI/justfixit-jfx/blob/main/packages/jfx-lang/src/cli.ts) and [dry-run implementation (`dry-run.ts`)](https://github.com/JustFixIt-AI/justfixit-jfx/blob/main/packages/jfx-lang/src/dry-run.ts)
 - [Shared signature helpers (`signature-contract.ts`)](https://github.com/JustFixIt-AI/justfixit-jfx/blob/main/packages/jfx-lang/src/signature-contract.ts)
